@@ -2,12 +2,14 @@
 import { useEffect, useState } from "preact/hooks";
 import { App } from "./app.tsx";
 import { CalibrationScreen } from "./components/calibration-screen.tsx";
+import { ExerciseScreen } from "./components/exercise-screen.tsx";
 import { MetronomePanel } from "./components/metronome-panel.tsx";
 import { MidiMonitor } from "./components/midi-monitor.tsx";
 import { ScoreDemo } from "./components/score-demo.tsx";
 
 const ROUTES = [
   { hash: "#/", label: "Entraînement", view: App },
+  { hash: "#/exercice", label: "Exercice", view: ExerciseScreen },
   { hash: "#/partition", label: "Partition", view: ScoreDemo },
   { hash: "#/metronome", label: "Métronome", view: MetronomePanel },
   { hash: "#/calibration", label: "Calibration", view: CalibrationScreen },

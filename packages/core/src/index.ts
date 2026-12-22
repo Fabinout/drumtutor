@@ -6,3 +6,4 @@ export * from "./metronome-schedule.ts";
 export * from "./calibration.ts";
 export * from "./exercise-notes.ts";
 export * from "./scoring.ts";
+export * from "./take-summary.ts";
