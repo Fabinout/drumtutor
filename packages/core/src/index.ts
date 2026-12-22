@@ -10,3 +10,4 @@ export * from "./take-summary.ts";
 export * from "./rng.ts";
 export * from "./exercise.ts";
 export * from "./templates.ts";
+export * from "./progression.ts";
