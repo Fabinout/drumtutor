@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "concurrently -n web,server -c cyan,magenta \"npm run dev -w apps/web\" \"npm run dev -w apps/server\"",
     "build": "npm run build -w apps/web && npm run typecheck -w apps/server",
-    "test": "npm test -w packages/core",
+    "test": "npm test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {

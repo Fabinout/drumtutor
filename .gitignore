@@ -33,3 +33,4 @@ apps/web/public/soundfont/
 # Données locales
 *.sqlite
 .env
+apps/server/data/
