@@ -7,3 +7,6 @@ export * from "./calibration.ts";
 export * from "./exercise-notes.ts";
 export * from "./scoring.ts";
 export * from "./take-summary.ts";
+export * from "./rng.ts";
+export * from "./exercise.ts";
+export * from "./templates.ts";
