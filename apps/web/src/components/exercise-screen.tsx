@@ -12,18 +12,25 @@ import {
   describeTiming,
   exerciseTex,
   extractDrumNotes,
+  feedbackModeFor,
   matchHits,
   padForInputNote,
+  parseSticking,
   worstStatusByScoreNote,
   type Articulation,
+  type Decision,
+  type ExerciseProgress,
   type ExpectedNote,
+  type FeedbackPhase,
   type MatchResult,
   type MetronomeConfig,
   type NoteStatus,
   type PadId,
   type PlayedHit,
+  type StickingStroke,
   type TakeStats,
 } from "@laurent/core";
+import { ApiError, getProgress, postTake } from "../api.ts";
 import { Metronome } from "../engine/metronome.ts";
 import { midiHub } from "../engine/midi-hub.ts";
 import { loadCalibration, type SavedCalibration } from "../engine/calibration-store.ts";
@@ -31,6 +38,58 @@ import { hrefTo, useHashParams } from "../routing.ts";
 
 type FeedbackMode = "direct" | "blind";
 type Phase = "idle" | "running" | "done";
+/** Retour affiché pendant la prise, déduit du mode et de la phase de progression. */
+type LiveFeedbackKind = "full" | "regularity" | "blind";
+
+const PHASE_LABELS: Record<FeedbackPhase, string> = {
+  discovery: "Découverte",
+  consolidation: "Consolidation",
+  validation: "Validation",
+};
+
+const PHASE_COLORS: Record<FeedbackPhase, string> = {
+  discovery: "var(--color-blue)",
+  consolidation: "var(--color-yellow)",
+  validation: "var(--color-orange)",
+};
+
+/** Nombre d'écarts appariés utilisés pour la jauge de régularité en consolidation. */
+const REGULARITY_WINDOW = 8;
+/** Échelle maximale (ms) de la jauge de régularité. */
+const REGULARITY_LIMIT_MS = 45;
+
+function errorMessage(e: unknown): string {
+  if (e instanceof ApiError) return e.message;
+  return e instanceof Error ? e.message : String(e);
+}
+
+function regularityColor(stdMs: number): string {
+  if (stdMs <= 15) return "var(--color-green)";
+  if (stdMs <= 30) return "var(--color-yellow)";
+  return "var(--color-orange)";
+}
+
+function stdOf(values: number[]): number {
+  const mean = values.reduce((sum, v) => sum + v, 0) / values.length;
+  const variance =
+    values.reduce((sum, v) => sum + (v - mean) * (v - mean), 0) / values.length;
+  return Math.sqrt(variance);
+}
+
+function decisionColor(kind: Decision["kind"]): string {
+  switch (kind) {
+    case "repeat":
+      return "var(--color-text-dim)";
+    case "nextPhase":
+      return "var(--color-blue)";
+    case "tempoUp":
+      return "var(--color-green)";
+    case "tempoDown":
+      return "var(--color-orange)";
+    case "mastered":
+      return "var(--color-green)";
+  }
+}
 
 /** Fenêtre (ms) au-delà de laquelle un coup est signalé « en trop ». */
 const EXTRA_WINDOW_MS = 150;
@@ -68,14 +127,20 @@ interface LiveFeedback {
 }
 
 interface Session {
+  exerciseId: string;
   mode: FeedbackMode;
+  feedback: LiveFeedbackKind;
   bpm: number;
   reps: number;
   calibrationOffsetMs: number;
+  /** Message d'erreur de chargement du serveur au démarrage (null si joignable). */
+  serverErrorAtStart: string | null;
   expected: ExpectedNote[];
   /** Notes attendues décalées sur l'horloge réelle (remplies au premier clic). */
   shifted: ExpectedNote[];
   hits: PlayedHit[];
+  /** Derniers écarts appariés (mode consolidation uniquement). */
+  recentDeltas: number[];
   t0Ms: number | null;
   loopDurationMs: number;
 }
@@ -126,6 +191,8 @@ export function ExerciseScreen() {
   const [mode, setMode] = useState<FeedbackMode>("direct");
   const [phase, setPhase] = useState<Phase>("idle");
   const [live, setLive] = useState<LiveFeedback | null>(null);
+  const [liveStdMs, setLiveStdMs] = useState<number | null>(null);
+  const [feedbackKind, setFeedbackKind] = useState<LiveFeedbackKind>("full");
   const [loopNum, setLoopNum] = useState(1);
   const [result, setResult] = useState<MatchResult | null>(null);
   const [stats, setStats] = useState<TakeStats | null>(null);
@@ -134,6 +201,13 @@ export function ExerciseScreen() {
   const [calibration, setCalibration] = useState<SavedCalibration | null>(() =>
     loadCalibration(),
   );
+  const [progress, setProgress] = useState<ExerciseProgress | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [decision, setDecision] = useState<Decision | null>(null);
+  const [takeError, setTakeError] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [noHits, setNoHits] = useState(false);
+  const [sessionTakes, setSessionTakes] = useState(0);
 
   const host = useRef<HTMLDivElement>(null);
   const apiRef = useRef<alphaTab.AlphaTabApi | null>(null);
@@ -146,9 +220,19 @@ export function ExerciseScreen() {
   const loopTimerRef = useRef<number | null>(null);
   const sessionRef = useRef<Session | null>(null);
   const coloredNotesRef = useRef<alphaTab.model.Note[]>([]);
+  const takeTokenRef = useRef(0);
 
   const exercise = CATALOG.find((e) => e.id === exerciseId) ?? DEFAULT_EXERCISE;
   const running = phase === "running";
+
+  let stickingStrokes: StickingStroke[] | null = null;
+  if (exercise.sticking !== undefined) {
+    try {
+      stickingStrokes = parseSticking(exercise.sticking);
+    } catch {
+      stickingStrokes = null;
+    }
+  }
 
   /** Retire la coloration des notes ; re-dessine si demandé et nécessaire. */
   const clearNoteColors = (rerender: boolean) => {
@@ -227,6 +311,60 @@ export function ExerciseScreen() {
     setPhase("done");
     setLoopNum(session.reps);
     applyNoteColors(matchResult);
+
+    // Prise sans aucun coup : ni bilan ni enregistrement.
+    if (nextStats.hit === 0 && session.hits.length === 0) {
+      setNoHits(true);
+      setDecision(null);
+      setTakeError(null);
+      setRecording(false);
+      return;
+    }
+    setNoHits(false);
+    setSessionTakes((n) => n + 1);
+
+    // Serveur jugé injoignable au démarrage : rien n'est envoyé.
+    if (session.serverErrorAtStart !== null) {
+      setDecision(null);
+      setTakeError(session.serverErrorAtStart);
+      setRecording(false);
+      return;
+    }
+
+    const token = takeTokenRef.current;
+    const takeHits: PlayedHit[] = session.hits.map((hit) => ({
+      ...hit,
+      timeMs: Math.round((hit.timeMs - t0) * 10) / 10,
+    }));
+    setDecision(null);
+    setTakeError(null);
+    setRecording(true);
+    void postTake({
+      take: {
+        exerciseId: session.exerciseId,
+        dateIso: new Date().toISOString(),
+        bpm: session.bpm,
+        mode: session.mode,
+        score: nextStats.score,
+        hitRate: nextStats.hitRate,
+        meanOffsetMs: nextStats.meanOffsetMs,
+        stdMs: nextStats.stdMs,
+        driftMsPerBar: nextStats.driftMsPerBar,
+      },
+      stats: nextStats,
+      hits: takeHits,
+    })
+      .then((response) => {
+        if (takeTokenRef.current !== token) return;
+        setProgress(response.progress);
+        setDecision(response.decision);
+        setRecording(false);
+      })
+      .catch((e: unknown) => {
+        if (takeTokenRef.current !== token) return;
+        setTakeError(errorMessage(e));
+        setRecording(false);
+      });
   };
 
   const recordHit = (hit: PlayedHit) => {
@@ -246,6 +384,16 @@ export function ExerciseScreen() {
           nearest = note;
         }
       }
+      if (session.feedback === "regularity") {
+        if (nearest) {
+          session.recentDeltas.push(hit.timeMs - nearest.timeMs);
+          if (session.recentDeltas.length > REGULARITY_WINDOW) {
+            session.recentDeltas.shift();
+          }
+          setLiveStdMs(stdOf(session.recentDeltas));
+        }
+        return;
+      }
       if (nearest) {
         const deltaMs = hit.timeMs - nearest.timeMs;
         const color = deltaColor(Math.abs(deltaMs));
@@ -261,14 +409,31 @@ export function ExerciseScreen() {
     }
   };
 
-  const start = async () => {
+  const start = async (overrides?: { bpm?: number; mode?: FeedbackMode }) => {
     const api = apiRef.current;
     const score = api?.score;
     if (!api || !score) return;
+    const takeBpm = overrides?.bpm ?? bpm;
+    const takeMode = overrides?.mode ?? mode;
+    if (overrides?.bpm !== undefined) setBpm(overrides.bpm);
+    if (overrides?.mode !== undefined) setMode(overrides.mode);
+    const kind: LiveFeedbackKind =
+      takeMode === "blind"
+        ? "blind"
+        : progress?.phase === "consolidation"
+          ? "regularity"
+          : "full";
+    takeTokenRef.current++;
+    setFeedbackKind(kind);
     setError(null);
     setResult(null);
     setStats(null);
     setLive(null);
+    setLiveStdMs(null);
+    setDecision(null);
+    setTakeError(null);
+    setRecording(false);
+    setNoHits(false);
     setLoopNum(1);
     cleanupPlayback();
     clearNoteColors(true);
@@ -299,17 +464,21 @@ export function ExerciseScreen() {
     }
     metro.volume = 0.8;
 
-    const expected = extractDrumNotes(score, { bpm, loops: reps });
+    const expected = extractDrumNotes(score, { bpm: takeBpm, loops: reps });
     const barsPerLoop = score.tracks[0]?.staves[0]?.bars.length ?? 1;
-    const loopDurationMs = barsPerLoop * 4 * (60000 / bpm);
+    const loopDurationMs = barsPerLoop * 4 * (60000 / takeBpm);
     const session: Session = {
-      mode,
-      bpm,
+      exerciseId,
+      mode: takeMode,
+      feedback: kind,
+      bpm: takeBpm,
       reps,
       calibrationOffsetMs,
+      serverErrorAtStart: serverError,
       expected,
       shifted: [],
       hits: [],
+      recentDeltas: [],
       t0Ms: null,
       loopDurationMs,
     };
@@ -381,7 +550,7 @@ export function ExerciseScreen() {
     );
 
     const config: MetronomeConfig = {
-      bpm,
+      bpm: takeBpm,
       beatsPerBar: 4,
       subdivision: 1,
       countInBars: 1,
@@ -404,7 +573,14 @@ export function ExerciseScreen() {
     cleanupPlayback();
     sessionRef.current = null;
     setLive(null);
+    setLiveStdMs(null);
     setPhase("idle");
+  };
+
+  const nextTake = () => {
+    const nextBpm = progress?.currentBpm ?? bpm;
+    const nextMode: FeedbackMode = progress ? feedbackModeFor(progress.phase) : mode;
+    void start({ bpm: nextBpm, mode: nextMode });
   };
 
   // Création unique de l'API alphaTab (sans lecteur : le métronome joue le clic).
@@ -413,6 +589,14 @@ export function ExerciseScreen() {
     const a = new alphaTab.AlphaTabApi(host.current, {
       core: { fontDirectory: "/font/" },
       display: { staveProfile: "Score", scale: 1.2 },
+      // Le tempo réel s'affiche dans l'écran (il change avec la progression) : on masque
+      // l'indication de la partition, ainsi que la nuance, sans intérêt ici.
+      notation: {
+        elements: new Map([
+          [alphaTab.NotationElement.EffectTempo, false],
+          [alphaTab.NotationElement.EffectDynamics, false],
+        ]),
+      },
       player: { playerMode: "Disabled" },
     });
     apiRef.current = a;
@@ -428,11 +612,44 @@ export function ExerciseScreen() {
   useEffect(() => {
     clearNoteColors(true);
     setLive(null);
+    setLiveStdMs(null);
     setResult(null);
     setStats(null);
     setLoopNum(1);
+    setDecision(null);
+    setTakeError(null);
+    setRecording(false);
+    setNoHits(false);
+    setSessionTakes(0);
+    takeTokenRef.current++;
     const current = CATALOG.find((e) => e.id === exerciseId);
     if (current) apiRef.current?.tex(exerciseTex(current));
+  }, [exerciseId]);
+
+  // Charge la progression de l'exercice : tempo et mode par défaut, phase affichée.
+  useEffect(() => {
+    let cancelled = false;
+    const current = CATALOG.find((e) => e.id === exerciseId);
+    if (!current) return;
+    setProgress(null);
+    setServerError(null);
+    getProgress(current.id)
+      .then((p) => {
+        if (cancelled) return;
+        setProgress(p);
+        setBpm(p.currentBpm);
+        setMode(feedbackModeFor(p.phase));
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        setProgress(null);
+        setServerError(errorMessage(e));
+        setBpm(current.tempo.start);
+        setMode("direct");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [exerciseId]);
 
   // Un changement d'identifiant dans l'URL (hashchange) sélectionne l'exercice.
@@ -474,6 +691,31 @@ export function ExerciseScreen() {
       }))
     : [];
   const sixteenthRows = stats ? stats.perSixteenth.filter((s) => s.count > 0) : [];
+
+  const phaseLabel = progress
+    ? progress.mastered
+      ? "Maîtrisé"
+      : PHASE_LABELS[progress.phase]
+    : null;
+  const phaseColor = progress
+    ? progress.mastered
+      ? "var(--color-green)"
+      : PHASE_COLORS[progress.phase]
+    : null;
+  let phaseExplanation: string | null = null;
+  if (progress) {
+    if (progress.mastered) {
+      phaseExplanation = `Exercice maîtrisé (meilleur tempo : ${progress.bestBpm ?? progress.currentBpm} BPM). Tu peux continuer pour le plaisir ou monter au-delà.`;
+    } else if (progress.phase === "discovery") {
+      phaseExplanation = `Retour complet pendant le jeu. Objectif : ${exercise.pass.consecutive} prises ≥ ${exercise.pass.minScore} d'affilée.`;
+    } else if (progress.phase === "consolidation") {
+      phaseExplanation = `Retour simplifié : seule ta régularité s'affiche. Objectif : ${exercise.pass.consecutive} prises ≥ ${exercise.pass.minScore} d'affilée.`;
+    } else {
+      phaseExplanation = `Prise à l'aveugle : aucun retour pendant le jeu. Une prise ≥ ${exercise.pass.minScore} valide le tempo.`;
+    }
+  }
+  const modeMismatch =
+    progress !== null && mode !== feedbackModeFor(progress.phase);
 
   return (
     <div class="flex-1 min-h-0 overflow-auto">
@@ -566,6 +808,45 @@ export function ExerciseScreen() {
             {exercise.title}
           </h2>
           <p class="text-sm text-[var(--color-text-dim)]">{exercise.focus}</p>
+          {progress && phaseLabel !== null && phaseColor !== null && (
+            <div class="space-y-1 pt-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span
+                  class="rounded border px-2 py-0.5 text-xs font-bold whitespace-nowrap"
+                  style={{
+                    color: phaseColor,
+                    borderColor: phaseColor,
+                    backgroundColor: `color-mix(in srgb, ${phaseColor} 15%, transparent)`,
+                  }}
+                >
+                  {phaseLabel}
+                </span>
+                {phaseExplanation !== null && (
+                  <span class="text-sm">{phaseExplanation}</span>
+                )}
+              </div>
+              <p class="text-xs text-[var(--color-text-dim)]">
+                Tempo de travail : {progress.currentBpm} BPM · meilleur validé :{" "}
+                {progress.bestBpm === null ? "—" : `${progress.bestBpm} BPM`} · cible :{" "}
+                {exercise.tempo.target} BPM · Prises : {progress.takes}
+              </p>
+              {modeMismatch && (
+                <p class="text-xs text-[var(--color-orange)]">
+                  Ce mode ne compte pas pour la progression (phase : {phaseLabel}).
+                </p>
+              )}
+            </div>
+          )}
+          {serverError !== null && (
+            <p class="rounded border border-[var(--color-orange)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-orange)]">
+              {serverError}
+            </p>
+          )}
+          <p class="text-xs">
+            <a href="#/historique" class="underline text-[var(--color-text-dim)]">
+              Voir l'historique de cet exercice
+            </a>
+          </p>
         </div>
 
         <p class="text-xs">
@@ -596,6 +877,31 @@ export function ExerciseScreen() {
         {error && <p class="text-sm text-[var(--color-red)]">{error}</p>}
       </section>
 
+      {stickingStrokes !== null && (
+        <section class="px-4 py-2 space-y-1 border-t border-[var(--color-border)] bg-[var(--color-surface)]">
+          <div class="flex flex-wrap items-center">
+            {stickingStrokes.map((stroke, index) => (
+              <span
+                key={index}
+                class={`inline-flex items-center justify-center min-w-[1.5rem] text-base ${
+                  index > 0 && index % 4 === 0 ? "ml-4" : ""
+                } ${stroke.accent ? "font-bold" : ""}`}
+                style={{
+                  color:
+                    stroke.hand === "G" ? "var(--color-blue)" : "var(--color-orange)",
+                }}
+              >
+                {stroke.accent ? ">" : ""}
+                {stroke.hand}
+              </span>
+            ))}
+          </div>
+          <p class="text-xs text-[var(--color-text-dim)]">
+            D = main droite, G = main gauche, &gt; = accent
+          </p>
+        </section>
+      )}
+
       {/* alphaTab dessine une partition sur fond clair */}
       <section class="overflow-auto bg-white text-black">
         <div ref={host} />
@@ -603,13 +909,55 @@ export function ExerciseScreen() {
 
       {running && (
         <section class="p-4 space-y-4 border-t border-[var(--color-border)] bg-[var(--color-surface)]">
-          {mode === "blind" ? (
+          {feedbackKind === "blind" ? (
             <div class="space-y-1">
               <p class="text-lg font-bold">Prise en cours…</p>
               <p class="text-sm text-[var(--color-text-dim)]">
                 Répétition <span class="font-bold text-[var(--color-text)]">{loopNum}</span> /{" "}
                 {reps}
               </p>
+            </div>
+          ) : feedbackKind === "regularity" ? (
+            <div class="space-y-3">
+              <div class="flex items-center justify-between gap-6">
+                <span class="text-sm text-[var(--color-text-dim)]">
+                  Régularité (écart-type des 8 derniers coups)
+                </span>
+                <span
+                  class="text-4xl font-bold tabular-nums"
+                  style={{
+                    color:
+                      liveStdMs === null
+                        ? "var(--color-text-dim)"
+                        : regularityColor(liveStdMs),
+                  }}
+                >
+                  {liveStdMs === null ? "—" : `${liveStdMs.toFixed(1)} ms`}
+                </span>
+              </div>
+              <div class="relative h-8 rounded border border-[var(--color-border)] bg-[var(--color-bg)]">
+                <div
+                  class="absolute top-0 bottom-0 w-px bg-[var(--color-border)]"
+                  style={{ left: `${(15 / REGULARITY_LIMIT_MS) * 100}%` }}
+                />
+                <div
+                  class="absolute top-0 bottom-0 w-px bg-[var(--color-border)]"
+                  style={{ left: `${(30 / REGULARITY_LIMIT_MS) * 100}%` }}
+                />
+                {liveStdMs !== null && (
+                  <div
+                    class="absolute left-0 top-1 bottom-1 rounded"
+                    style={{
+                      width: `${Math.min(1, liveStdMs / REGULARITY_LIMIT_MS) * 100}%`,
+                      background: regularityColor(liveStdMs),
+                    }}
+                  />
+                )}
+              </div>
+              <div class="text-sm text-[var(--color-text-dim)]">
+                Répétition <span class="font-bold text-[var(--color-text)]">{loopNum}</span> /{" "}
+                {reps}
+              </div>
             </div>
           ) : (
             <div class="space-y-3">
@@ -650,7 +998,66 @@ export function ExerciseScreen() {
 
       {phase === "done" && result && stats && timing && (
         <section class="p-4 space-y-6 border-t border-[var(--color-border)] bg-[var(--color-surface)]">
-          <div class="flex flex-wrap items-end gap-8">
+          {noHits ? (
+            <p class="text-sm text-[var(--color-orange)]">
+              Aucun coup détecté : vérifie le Moniteur MIDI.
+            </p>
+          ) : (
+            <>
+              <div class="space-y-2">
+                {decision !== null && (
+                  <div
+                    class="rounded border px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+                    style={{
+                      borderColor: decisionColor(decision.kind),
+                      backgroundColor: `color-mix(in srgb, ${decisionColor(decision.kind)} 15%, transparent)`,
+                    }}
+                  >
+                    <div class="text-sm">
+                      {decision.kind === "mastered" && (
+                        <span
+                          class="font-bold"
+                          style={{ color: decisionColor(decision.kind) }}
+                        >
+                          Bravo !{" "}
+                        </span>
+                      )}
+                      <span
+                        style={{
+                          color:
+                            decision.kind === "repeat"
+                              ? "var(--color-text)"
+                              : decisionColor(decision.kind),
+                        }}
+                      >
+                        {decision.reason.charAt(0).toUpperCase() + decision.reason.slice(1)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={nextTake}
+                      class="px-4 py-1.5 rounded bg-[var(--color-accent)] text-black text-sm font-bold"
+                    >
+                      Prise suivante
+                    </button>
+                  </div>
+                )}
+                {recording && (
+                  <p class="text-xs text-[var(--color-text-dim)]">
+                    Enregistrement de la prise…
+                  </p>
+                )}
+                {takeError !== null && (
+                  <p class="rounded border border-[var(--color-orange)] px-4 py-3 text-sm text-[var(--color-orange)]">
+                    Prise non enregistrée : {takeError}
+                  </p>
+                )}
+                <p class="text-xs text-[var(--color-text-dim)]">
+                  Prises de la séance : {sessionTakes}
+                </p>
+              </div>
+
+              <div class="flex flex-wrap items-end gap-8">
             <div>
               <div class="text-[var(--color-text-dim)] text-sm">Score</div>
               <div class="text-5xl font-bold">
@@ -785,6 +1192,8 @@ export function ExerciseScreen() {
                 </table>
               </div>
             </div>
+          )}
+            </>
           )}
         </section>
       )}
