@@ -28,3 +28,10 @@ body {
   display: flex;
   flex-direction: column;
 }
+
+/* Moniteur MIDI : flash du pad frappé */
+@keyframes pad-flash {
+  from { background: color-mix(in srgb, var(--color-accent) 45%, var(--color-surface)); }
+  to { background: var(--color-surface); }
+}
+.pad-flash { animation: pad-flash 400ms ease-out; }

@@ -1,46 +1,45 @@
-# DrumTutor
+# Laurent : prof de batterie personnel
 
-Interactive web-based drum tutor. Upload any MIDI file, listen to the drum part, then practice along with real-time hit detection and feedback. Connect a MIDI drum pad or use your keyboard.
+Application perso pour travailler la batterie tous les jours sur un **Roland TD-4** relié en MIDI/USB (UM-1EX) :
+partitions, métronome, notation de la justesse et du décalage de chaque coup, et un coach IA (Claude, Umans) qui
+adapte les exercices. Voir le plan complet dans [PLAN.md](PLAN.md).
 
-**[Try it live](https://backmeupplz.github.io/drumtutor/)**
+## Démarrer
 
-## Features
-
-- **MIDI file upload** — drop in any `.mid` file and the app extracts the drum track automatically
-- **Listen mode** — play back the drum part with scrolling notation so you can hear and see what to play
-- **Practice mode** — play along at any tempo with real-time hit grading (correct / early / late / miss)
-- **Auto-learn curriculum** — progressive system that breaks songs into segments and gradually increases BPM
-- **MIDI input** — plug in any MIDI drum pad or electronic kit for real instrument practice
-- **Adjustable BPM** — slow down difficult parts and work your way up to full speed
-- **Metronome** — built-in click track with configurable time signatures
-- **Drum notation** — color-coded note lanes with General MIDI drum mapping
-- **Recent files** — quickly reload previously opened MIDI files from browser storage
-
-## Tech stack
-
-- [Preact](https://preactjs.com/) + TypeScript
-- [Vite](https://vitejs.dev/) build system
-- [Tailwind CSS](https://tailwindcss.com/) v4
-- [Web Audio API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API) for sample playback
-- [Web MIDI API](https://developer.mozilla.org/en-US/docs/Web/API/Web_MIDI_API) for drum pad input
-- [@tonejs/midi](https://github.com/Tonejs/Midi) for MIDI file parsing
-
-## Development
+Prérequis : Node ≥ 20 et **Chrome ou Edge** (Web MIDI est indispensable).
 
 ```bash
 npm install
-npm run dev
-```
-
-Open `http://localhost:5173/drumtutor/` in your browser.
-
-## Build
-
-```bash
+npm run dev        # front sur http://localhost:5173 + serveur local sur 127.0.0.1:8787
+npm test           # tests de packages/core
 npm run build
-npm run preview
 ```
 
-## License
+Écrans :
+- `#/moniteur` : **Moniteur MIDI**, pour vérifier que chaque pad du TD-4 envoie la note attendue (et la pédale de charleston en CC4) ;
+- `#/partition` : démo alphaTab (groove écrit en alphaTex, lecture avec métronome et décompte) ;
+- `#/` : l'écran d'entraînement hérité de drumtutor (fichiers .mid).
 
-MIT
+## Structure
+
+```
+apps/web        front Preact + Vite (Web MIDI, Web Audio, alphaTab)
+apps/server     serveur local Fastify (bibliothèque GP, historique, coach IA)
+packages/core   logique pure et testée : kit TD-4, décodage MIDI, alphaTex, (bientôt) horloge et scoring
+```
+
+## Notation des exercices (alphaTex)
+
+`drumTex()` dans `packages/core` produit une partition alphaTab avec des noms courts de pads :
+`K` grosse caisse · `S` caisse claire · `SR` cercle · `H` / `HO` / `HP` charleston fermée / ouverte / pied ·
+`T1` `T2` `T3` toms · `C` crash · `R` ride · `RB` cloche. Les accords se notent entre parenthèses, suivis de la durée :
+
+```
+(K C).8 H.8 (S H).8 H.8 (K H).8 (K H).8 (S H).8 HO.8 |
+```
+
+## Crédits
+
+- Forké de [backmeupplz/drumtutor](https://github.com/backmeupplz/drumtutor) (annoncé sous licence MIT dans son README).
+- Rendu et lecture des partitions : [alphaTab](https://github.com/CoderLine/alphaTab) (MPL-2.0).
+- Idées de métriques et de profil de kit : [bitmat-ch/drum.trainer](https://github.com/bitmat-ch/drum.trainer) (MIT).

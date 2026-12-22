@@ -2,8 +2,10 @@
  * Web MIDI input — connects to drum pads, parses NoteOn/NoteOff/Aftertouch.
  */
 
+import { parseMidiMessage } from "@laurent/core";
+
 export interface MidiInputEvent {
-  type: "noteon" | "noteoff" | "aftertouch";
+  type: "noteon" | "noteoff" | "aftertouch" | "cc";
   note: number;
   velocity: number;
   timestamp: number;
@@ -81,46 +83,22 @@ export class MidiInput {
   }
 
   private handleMessage = (e: MIDIMessageEvent): void => {
-    if (!this.callback || !e.data || e.data.length < 2) return;
-
-    const status = e.data[0] & 0xf0;
-    const note = e.data[1];
-    const velocity = e.data.length > 2 ? e.data[2] : 0;
-
-    switch (status) {
-      case 0x90: // Note On
-        if (velocity > 0) {
-          this.callback({
-            type: "noteon",
-            note,
-            velocity,
-            timestamp: e.timeStamp,
-          });
-        } else {
-          // Note On with velocity 0 = Note Off
-          this.callback({
-            type: "noteoff",
-            note,
-            velocity: 0,
-            timestamp: e.timeStamp,
-          });
-        }
+    if (!this.callback || !e.data) return;
+    const event = parseMidiMessage(e.data, e.timeStamp);
+    if (!event) return;
+    switch (event.type) {
+      case "noteon":
+        this.callback({ type: "noteon", note: event.note, velocity: event.velocity, timestamp: event.time });
         break;
-      case 0x80: // Note Off
-        this.callback({
-          type: "noteoff",
-          note,
-          velocity,
-          timestamp: e.timeStamp,
-        });
+      case "noteoff":
+        this.callback({ type: "noteoff", note: event.note, velocity: 0, timestamp: event.time });
         break;
-      case 0xa0: // Aftertouch (cymbal grab on Alesis)
-        this.callback({
-          type: "aftertouch",
-          note,
-          velocity,
-          timestamp: e.timeStamp,
-        });
+      case "aftertouch":
+        this.callback({ type: "aftertouch", note: event.note, velocity: event.value, timestamp: event.time });
+        break;
+      case "cc":
+        // note = numéro de contrôleur (CC4 = pédale de charleston), velocity = valeur
+        this.callback({ type: "cc", note: event.controller, velocity: event.value, timestamp: event.time });
         break;
     }
   };

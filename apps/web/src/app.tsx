@@ -245,7 +245,7 @@ export function App() {
   );
 
   return (
-    <div class="flex flex-col h-full">
+    <div class="flex flex-col flex-1 min-h-0">
       <TransportBar
         currentBpm={learning.currentBpm}
         targetBpm={learning.targetBpm}

@@ -1,0 +1,19 @@
+{
+  "name": "@laurent/core",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Logique pure (sans DOM) : kit, MIDI, horloge, scoring. Partagée par le front et le serveur.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@coderline/alphatab": "^1.9.0",
+    "typescript": "~5.9.3",
+    "vitest": "^3.2.7"
+  }
+}

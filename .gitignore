@@ -25,3 +25,11 @@ dist-ssr
 
 # Local MIDI songs
 midi-songs/
+
+# Copiés par le plugin Vite alphaTab
+apps/web/public/font/
+apps/web/public/soundfont/
+
+# Données locales
+*.sqlite
+.env
