@@ -9,7 +9,10 @@ import {
 } from "./progression.ts";
 import type { ExerciseProgress, TakeRecord } from "./progression.ts";
 
-function makeExercise(overrides: Partial<Exercise["tempo"]> = {}): Exercise {
+function makeExercise(
+  overrides: Partial<Exercise["tempo"]> & { pass?: Exercise["pass"] } = {},
+): Exercise {
+  const { pass, ...tempo } = overrides;
   return {
     id: "test-ex",
     title: "Exercice de test",
@@ -17,8 +20,8 @@ function makeExercise(overrides: Partial<Exercise["tempo"]> = {}): Exercise {
     level: 1,
     focus: "Rester régulier.",
     body: "K.4 K.4 K.4 K.4 |",
-    tempo: { start: 80, target: 100, stepUp: 10, stepDown: 5, ...overrides },
-    pass: { minScore: 85, consecutive: 2 },
+    tempo: { start: 80, target: 100, stepUp: 10, stepDown: 5, ...tempo },
+    pass: pass ?? { minScore: 85, consecutive: 2 },
     tags: [],
   };
 }
@@ -370,7 +373,7 @@ describe("progression : cas limites", () => {
   const ex = {
     id: "t", title: "t", category: "groove", level: 1, focus: "", body: "(K H).4 H.4 (S H).4 H.4 |",
     tempo: { start: 80, target: 100, stepUp: 10, stepDown: 5 }, pass: { minScore: 85, consecutive: 2 }, tags: [],
-  } as const satisfies Exercise;
+  } satisfies Exercise;
   const take = (mode: "direct" | "blind", score: number, i: number): TakeRecord => ({
     exerciseId: "t", dateIso: `2026-12-22T10:00:${String(i).padStart(2, "0")}Z`, bpm: 80, mode, score,
     hitRate: 1, meanOffsetMs: 0, stdMs: 5, driftMsPerBar: 0,
