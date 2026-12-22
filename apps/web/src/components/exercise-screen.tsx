@@ -7,9 +7,10 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import * as alphaTab from "@coderline/alphatab";
 import {
   TD4_PADS,
+  buildCatalog,
   computeStats,
   describeTiming,
-  drumTex,
+  exerciseTex,
   extractDrumNotes,
   matchHits,
   padForInputNote,
@@ -26,7 +27,7 @@ import {
 import { Metronome } from "../engine/metronome.ts";
 import { midiHub } from "../engine/midi-hub.ts";
 import { loadCalibration, type SavedCalibration } from "../engine/calibration-store.ts";
-import { BUILTIN_EXERCISES, type BuiltinExercise } from "../exercises/builtin.ts";
+import { hrefTo, useHashParams } from "../routing.ts";
 
 type FeedbackMode = "direct" | "blind";
 type Phase = "idle" | "running" | "done";
@@ -110,13 +111,17 @@ function driftLabel(drift: "accélère" | "ralentit" | "stable" | null): string 
   return "stable";
 }
 
-function exerciseTex(exercise: BuiltinExercise): string {
-  return drumTex({ title: exercise.title, tempo: exercise.tempo, body: exercise.body });
-}
+const CATALOG = buildCatalog();
+const DEFAULT_EXERCISE_ID = "groove-h8-1-3";
+const DEFAULT_EXERCISE = CATALOG.find((e) => e.id === DEFAULT_EXERCISE_ID) ?? CATALOG[0];
 
 export function ExerciseScreen() {
-  const [exerciseId, setExerciseId] = useState(BUILTIN_EXERCISES[0].id);
-  const [bpm, setBpm] = useState(BUILTIN_EXERCISES[0].tempo);
+  const params = useHashParams();
+  const idParam = params.get("id");
+  const requested = idParam === null ? undefined : CATALOG.find((e) => e.id === idParam);
+  const initialExercise = requested ?? DEFAULT_EXERCISE;
+  const [exerciseId, setExerciseId] = useState(initialExercise.id);
+  const [bpm, setBpm] = useState(initialExercise.tempo.start);
   const [reps, setReps] = useState(4);
   const [mode, setMode] = useState<FeedbackMode>("direct");
   const [phase, setPhase] = useState<Phase>("idle");
@@ -142,7 +147,7 @@ export function ExerciseScreen() {
   const sessionRef = useRef<Session | null>(null);
   const coloredNotesRef = useRef<alphaTab.model.Note[]>([]);
 
-  const exercise = BUILTIN_EXERCISES.find((e) => e.id === exerciseId) ?? BUILTIN_EXERCISES[0];
+  const exercise = CATALOG.find((e) => e.id === exerciseId) ?? DEFAULT_EXERCISE;
   const running = phase === "running";
 
   /** Retire la coloration des notes ; re-dessine si demandé et nécessaire. */
@@ -426,9 +431,19 @@ export function ExerciseScreen() {
     setResult(null);
     setStats(null);
     setLoopNum(1);
-    const current = BUILTIN_EXERCISES.find((e) => e.id === exerciseId);
+    const current = CATALOG.find((e) => e.id === exerciseId);
     if (current) apiRef.current?.tex(exerciseTex(current));
   }, [exerciseId]);
+
+  // Un changement d'identifiant dans l'URL (hashchange) sélectionne l'exercice.
+  useEffect(() => {
+    if (idParam === null) return;
+    const next = CATALOG.find((e) => e.id === idParam);
+    if (!next || next.id === exerciseId) return;
+    if (running) stop();
+    setExerciseId(next.id);
+    setBpm(next.tempo.start);
+  }, [idParam]);
 
   // Nettoyage complet au démontage.
   useEffect(() => {
@@ -444,10 +459,11 @@ export function ExerciseScreen() {
   }, []);
 
   const onExerciseChange = (id: string) => {
-    const next = BUILTIN_EXERCISES.find((e) => e.id === id);
+    const next = CATALOG.find((e) => e.id === id);
     if (!next) return;
     setExerciseId(id);
-    setBpm(next.tempo);
+    setBpm(next.tempo.start);
+    history.replaceState(null, "", hrefTo("#/exercice", { id }));
   };
 
   const timing = stats ? describeTiming(stats) : null;
@@ -471,7 +487,7 @@ export function ExerciseScreen() {
               onChange={(e) => onExerciseChange(e.currentTarget.value)}
               class="rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-sm disabled:opacity-50"
             >
-              {BUILTIN_EXERCISES.map((e) => (
+              {CATALOG.map((e) => (
                 <option key={e.id} value={e.id}>
                   Niveau {e.level} · {e.title}
                 </option>

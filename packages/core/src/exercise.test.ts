@@ -163,7 +163,7 @@ describe("buildCatalog", () => {
     for (const ex of catalog) {
       if (ex.category === "groove") {
         expect(ex.tempo.start, ex.id).toBeGreaterThanOrEqual(70);
-        expect(ex.tempo.start, ex.id).toBeLessThanOrEqual(90);
+        expect(ex.tempo.start, ex.id).toBeLessThanOrEqual(110);
         expect(ex.tempo.target, ex.id).toBeGreaterThanOrEqual(140);
         expect(ex.tempo.target, ex.id).toBeLessThanOrEqual(200);
       } else if (ex.category === "rudiment") {
@@ -186,6 +186,21 @@ describe("buildCatalog", () => {
     for (const ex of catalog) {
       if (ex.sticking === undefined) continue;
       expect(parseSticking(ex.sticking).length, ex.id).toBe(snareCount(ex.body));
+    }
+  });
+
+  it("inclut les quatre grooves punk « ia » avec leur tempo de départ à 60 %", () => {
+    for (const [index, target] of [150, 160, 145, 172].entries()) {
+      const id = `ia-punk-${index + 1}`;
+      const ex = catalog.find((e) => e.id === id);
+      expect(ex, id).toBeDefined();
+      expect(ex!.category).toBe("groove");
+      expect(ex!.tempo.start).toBe(Math.round(target * 0.6));
+      expect(ex!.tempo.target).toBe(target);
+      expect(ex!.tempo.stepUp).toBe(4);
+      expect(ex!.tempo.stepDown).toBe(6);
+      expect(ex!.pass).toEqual({ minScore: 85, consecutive: 2 });
+      expect(ex!.tags).toEqual(["ia", "punk"]);
     }
   });
 
