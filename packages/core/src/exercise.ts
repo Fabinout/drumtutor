@@ -3,7 +3,7 @@
  */
 import * as alphaTab from "@coderline/alphatab";
 import { drumTex } from "./alphatex.ts";
-import { padForScoreNote } from "./kit.ts";
+import { padForScoreNote, type PadHit } from "./kit.ts";
 
 export type ExerciseCategory = "groove" | "fill" | "rudiment" | "reading" | "endurance";
 
@@ -85,15 +85,22 @@ export function validateDrumBody(body: string, beatsPerBar = 4): TexValidation {
     }
 
     if (!voice) continue;
-    for (const beat of voice.beats) {
+    voice.beats.forEach((beat, beatIndex) => {
+      const hits: PadHit[] = [];
       for (const note of beat.notes) {
         const definition = track.percussionArticulations[note.percussionArticulation];
         const midi = definition?.outputMidiNumber;
-        if (midi === undefined || padForScoreNote(midi) === undefined) {
+        const hit = midi === undefined ? undefined : padForScoreNote(midi);
+        if (!hit) {
           errors.push(`mesure ${barNumber} : pad inconnu (note MIDI ${midi ?? "?"})`);
+        } else {
+          hits.push(hit);
         }
       }
-    }
+      for (const problem of playabilityProblems(hits)) {
+        errors.push(`mesure ${barNumber}, coup ${beatIndex + 1} : ${problem}`);
+      }
+    });
   }
 
   return { ok: errors.length === 0, errors, bars: bars.length };
@@ -120,4 +127,31 @@ export function parseSticking(sticking: string): StickingStroke[] {
       if (!m) throw new Error(`Doigté invalide : « ${token} » (attendu D, G, >D ou >G)`);
       return { hand: m[2] as "D" | "G", accent: m[1] === ">" };
     });
+}
+
+const PAD_LABELS: Record<string, string> = {
+  kick: "grosse caisse", snare: "caisse claire", hihat: "charleston", tom1: "tom 1",
+  tom2: "tom 2", tom3: "tom basse", crash: "crash", ride: "ride",
+};
+
+/**
+ * Problèmes de jouabilité d'un ensemble de notes simultanées sur le kit TD-4 (sans double pédale) :
+ * au plus 2 notes pour les mains, un seul coup par fût/cymbale (ex. ride + cloche = même main),
+ * une seule grosse caisse et une seule pédale de charleston.
+ */
+export function playabilityProblems(hits: readonly PadHit[]): string[] {
+  const problems: string[] = [];
+  const isFoot = (h: PadHit) => h.pad === "kick" || (h.pad === "hihat" && h.articulation === "pedal");
+  const hands = hits.filter((h) => !isFoot(h));
+  if (hands.length > 2) {
+    problems.push(`${hands.length} notes pour les mains en même temps (2 au maximum)`);
+  }
+  const byPad = new Map<string, number>();
+  for (const h of hands) byPad.set(h.pad, (byPad.get(h.pad) ?? 0) + 1);
+  for (const [pad, count] of byPad) {
+    if (count > 1) problems.push(`${PAD_LABELS[pad] ?? pad} frappé(e) ${count} fois au même instant (ex. ride et cloche : une seule main)`);
+  }
+  if (hits.filter((h) => h.pad === "kick").length > 1) problems.push("deux grosses caisses en même temps (pas de double pédale)");
+  if (hits.filter((h) => h.pad === "hihat" && h.articulation === "pedal").length > 1) problems.push("deux pédales de charleston en même temps");
+  return problems;
 }

@@ -2,6 +2,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { App } from "./app.tsx";
 import { CalibrationScreen } from "./components/calibration-screen.tsx";
+import { CoachScreen } from "./components/coach-screen.tsx";
 import { ExerciseScreen } from "./components/exercise-screen.tsx";
 import { HistoryScreen } from "./components/history-screen.tsx";
 import { LibraryScreen } from "./components/library-screen.tsx";
@@ -13,6 +14,7 @@ export { hrefTo, useHashParams } from "./routing.ts";
 
 const ROUTES = [
   { hash: "#/bibliotheque", label: "Bibliothèque", view: LibraryScreen },
+  { hash: "#/coach", label: "Coach", view: CoachScreen },
   { hash: "#/exercice", label: "Exercice", view: ExerciseScreen },
   { hash: "#/historique", label: "Historique", view: HistoryScreen },
   { hash: "#/partition", label: "Partition", view: ScoreDemo },

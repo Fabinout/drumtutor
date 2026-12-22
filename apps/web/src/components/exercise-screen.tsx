@@ -7,7 +7,6 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import * as alphaTab from "@coderline/alphatab";
 import {
   TD4_PADS,
-  buildCatalog,
   computeStats,
   describeTiming,
   exerciseTex,
@@ -24,17 +23,20 @@ import {
   type FeedbackPhase,
   type MatchResult,
   type MetronomeConfig,
+  type NextStep,
   type NoteStatus,
   type PadId,
   type PlayedHit,
   type StickingStroke,
   type TakeStats,
 } from "@laurent/core";
-import { ApiError, getProgress, postTake } from "../api.ts";
+import { ApiError, coachNext, getProgress, postTake } from "../api.ts";
+import { useCatalog } from "../exercises/use-catalog.ts";
 import { Metronome } from "../engine/metronome.ts";
 import { midiHub } from "../engine/midi-hub.ts";
 import { loadCalibration, type SavedCalibration } from "../engine/calibration-store.ts";
 import { hrefTo, useHashParams } from "../routing.ts";
+import { loadSpeakPref, saveSpeakPref, speakText } from "../utils/speech.ts";
 
 type FeedbackMode = "direct" | "blind";
 type Phase = "idle" | "running" | "done";
@@ -176,15 +178,15 @@ function driftLabel(drift: "accélère" | "ralentit" | "stable" | null): string 
   return "stable";
 }
 
-const CATALOG = buildCatalog();
 const DEFAULT_EXERCISE_ID = "groove-h8-1-3";
-const DEFAULT_EXERCISE = CATALOG.find((e) => e.id === DEFAULT_EXERCISE_ID) ?? CATALOG[0];
 
 export function ExerciseScreen() {
   const params = useHashParams();
   const idParam = params.get("id");
-  const requested = idParam === null ? undefined : CATALOG.find((e) => e.id === idParam);
-  const initialExercise = requested ?? DEFAULT_EXERCISE;
+  const { exercises: catalog, byId } = useCatalog();
+  const defaultExercise = byId.get(DEFAULT_EXERCISE_ID) ?? catalog[0]!;
+  const requested = idParam === null ? undefined : byId.get(idParam);
+  const initialExercise = requested ?? defaultExercise;
   const [exerciseId, setExerciseId] = useState(initialExercise.id);
   const [bpm, setBpm] = useState(initialExercise.tempo.start);
   const [reps, setReps] = useState(4);
@@ -208,6 +210,11 @@ export function ExerciseScreen() {
   const [recording, setRecording] = useState(false);
   const [noHits, setNoHits] = useState(false);
   const [sessionTakes, setSessionTakes] = useState(0);
+  const [lastTakeId, setLastTakeId] = useState<number | null>(null);
+  const [coachStep, setCoachStep] = useState<NextStep | null>(null);
+  const [coachBusy, setCoachBusy] = useState(false);
+  const [coachError, setCoachError] = useState<string | null>(null);
+  const [speak, setSpeak] = useState<boolean>(() => loadSpeakPref());
 
   const host = useRef<HTMLDivElement>(null);
   const apiRef = useRef<alphaTab.AlphaTabApi | null>(null);
@@ -221,8 +228,9 @@ export function ExerciseScreen() {
   const sessionRef = useRef<Session | null>(null);
   const coloredNotesRef = useRef<alphaTab.model.Note[]>([]);
   const takeTokenRef = useRef(0);
+  const coachTokenRef = useRef(0);
 
-  const exercise = CATALOG.find((e) => e.id === exerciseId) ?? DEFAULT_EXERCISE;
+  const exercise = byId.get(exerciseId) ?? defaultExercise;
   const running = phase === "running";
 
   let stickingStrokes: StickingStroke[] | null = null;
@@ -318,6 +326,9 @@ export function ExerciseScreen() {
       setDecision(null);
       setTakeError(null);
       setRecording(false);
+      setLastTakeId(null);
+      setCoachStep(null);
+      setCoachError(null);
       return;
     }
     setNoHits(false);
@@ -328,6 +339,9 @@ export function ExerciseScreen() {
       setDecision(null);
       setTakeError(session.serverErrorAtStart);
       setRecording(false);
+      setLastTakeId(null);
+      setCoachStep(null);
+      setCoachError(null);
       return;
     }
 
@@ -339,6 +353,10 @@ export function ExerciseScreen() {
     setDecision(null);
     setTakeError(null);
     setRecording(true);
+    setLastTakeId(null);
+    setCoachStep(null);
+    setCoachError(null);
+    coachTokenRef.current++;
     void postTake({
       take: {
         exerciseId: session.exerciseId,
@@ -358,6 +376,7 @@ export function ExerciseScreen() {
         if (takeTokenRef.current !== token) return;
         setProgress(response.progress);
         setDecision(response.decision);
+        setLastTakeId(response.id);
         setRecording(false);
       })
       .catch((e: unknown) => {
@@ -434,6 +453,11 @@ export function ExerciseScreen() {
     setTakeError(null);
     setRecording(false);
     setNoHits(false);
+    setLastTakeId(null);
+    setCoachStep(null);
+    setCoachError(null);
+    setCoachBusy(false);
+    coachTokenRef.current++;
     setLoopNum(1);
     cleanupPlayback();
     clearNoteColors(true);
@@ -583,6 +607,34 @@ export function ExerciseScreen() {
     void start({ bpm: nextBpm, mode: nextMode });
   };
 
+  /** Demande un conseil au coach pour la dernière prise enregistrée. */
+  const askCoach = () => {
+    if (lastTakeId === null || recording) return;
+    const token = coachTokenRef.current;
+    setCoachBusy(true);
+    setCoachError(null);
+    setCoachStep(null);
+    coachNext({ exerciseId, takeId: lastTakeId })
+      .then((step) => {
+        if (coachTokenRef.current !== token) return;
+        setCoachStep(step);
+        setCoachBusy(false);
+        if (speak) speakText(step.message);
+      })
+      .catch((e: unknown) => {
+        if (coachTokenRef.current !== token) return;
+        setCoachError(errorMessage(e));
+        setCoachBusy(false);
+      });
+  };
+
+  /** Applique le tempo et/ou le mode suggérés par le coach. */
+  const applyCoach = () => {
+    if (coachStep === null) return;
+    if (coachStep.bpm !== undefined) setBpm(coachStep.bpm);
+    if (coachStep.mode !== undefined) setMode(coachStep.mode);
+  };
+
   // Création unique de l'API alphaTab (sans lecteur : le métronome joue le clic).
   useEffect(() => {
     if (!host.current) return;
@@ -621,15 +673,20 @@ export function ExerciseScreen() {
     setRecording(false);
     setNoHits(false);
     setSessionTakes(0);
+    setLastTakeId(null);
+    setCoachStep(null);
+    setCoachError(null);
+    setCoachBusy(false);
     takeTokenRef.current++;
-    const current = CATALOG.find((e) => e.id === exerciseId);
+    coachTokenRef.current++;
+    const current = byId.get(exerciseId);
     if (current) apiRef.current?.tex(exerciseTex(current));
-  }, [exerciseId]);
+  }, [exerciseId, byId]);
 
   // Charge la progression de l'exercice : tempo et mode par défaut, phase affichée.
   useEffect(() => {
     let cancelled = false;
-    const current = CATALOG.find((e) => e.id === exerciseId);
+    const current = byId.get(exerciseId);
     if (!current) return;
     setProgress(null);
     setServerError(null);
@@ -655,12 +712,12 @@ export function ExerciseScreen() {
   // Un changement d'identifiant dans l'URL (hashchange) sélectionne l'exercice.
   useEffect(() => {
     if (idParam === null) return;
-    const next = CATALOG.find((e) => e.id === idParam);
+    const next = byId.get(idParam);
     if (!next || next.id === exerciseId) return;
     if (running) stop();
     setExerciseId(next.id);
     setBpm(next.tempo.start);
-  }, [idParam]);
+  }, [idParam, byId]);
 
   // Nettoyage complet au démontage.
   useEffect(() => {
@@ -676,7 +733,7 @@ export function ExerciseScreen() {
   }, []);
 
   const onExerciseChange = (id: string) => {
-    const next = CATALOG.find((e) => e.id === id);
+    const next = byId.get(id);
     if (!next) return;
     setExerciseId(id);
     setBpm(next.tempo.start);
@@ -729,7 +786,7 @@ export function ExerciseScreen() {
               onChange={(e) => onExerciseChange(e.currentTarget.value)}
               class="rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-sm disabled:opacity-50"
             >
-              {CATALOG.map((e) => (
+              {catalog.map((e) => (
                 <option key={e.id} value={e.id}>
                   Niveau {e.level} · {e.title}
                 </option>
@@ -1033,13 +1090,65 @@ export function ExerciseScreen() {
                         {decision.reason.charAt(0).toUpperCase() + decision.reason.slice(1)}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={nextTake}
-                      class="px-4 py-1.5 rounded bg-[var(--color-accent)] text-black text-sm font-bold"
-                    >
-                      Prise suivante
-                    </button>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={lastTakeId === null || recording || coachBusy}
+                        onClick={askCoach}
+                        class="px-4 py-1.5 rounded border border-[var(--color-border)] text-sm disabled:opacity-50"
+                      >
+                        {coachBusy ? "Le coach réfléchit…" : "Conseil du coach"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={nextTake}
+                        class="px-4 py-1.5 rounded bg-[var(--color-accent)] text-black text-sm font-bold"
+                      >
+                        Prise suivante
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {coachError !== null && (
+                  <p class="rounded border border-[var(--color-orange)] px-4 py-3 text-sm text-[var(--color-orange)]">
+                    {coachError}
+                  </p>
+                )}
+                {coachStep !== null && (
+                  <div class="rounded border border-[var(--color-border)] px-4 py-3 text-sm space-y-2">
+                    <p>{coachStep.message}</p>
+                    {coachStep.action === "continue" &&
+                      (coachStep.bpm !== undefined || coachStep.mode !== undefined) && (
+                        <button
+                          type="button"
+                          onClick={applyCoach}
+                          class="px-3 py-1 rounded bg-[var(--color-accent)] text-black text-xs font-bold"
+                        >
+                          Appliquer
+                        </button>
+                      )}
+                    {coachStep.action === "switch" && coachStep.exerciseId !== undefined && (
+                      <a
+                        href={hrefTo("#/exercice", { id: coachStep.exerciseId })}
+                        class="block underline text-[var(--color-accent)]"
+                      >
+                        Passer à :{" "}
+                        {byId.get(coachStep.exerciseId)?.title ?? coachStep.exerciseId}
+                      </a>
+                    )}
+                    <label class="flex items-center gap-2 text-xs text-[var(--color-text-dim)]">
+                      <input
+                        type="checkbox"
+                        checked={speak}
+                        onChange={(e) => {
+                          const checked = e.currentTarget.checked;
+                          setSpeak(checked);
+                          saveSpeakPref(checked);
+                          if (checked) speakText(coachStep.message);
+                        }}
+                      />
+                      <span>Lire les conseils à voix haute</span>
+                    </label>
                   </div>
                 )}
                 {recording && (

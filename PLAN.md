@@ -234,7 +234,7 @@ Soit ≈ **51k tokens en entrée et 13,5k en sortie** par séance. On ajoute +30
 | **1. Horloge et métronome** ✅ | Planificateur Web Audio, routage vers le MIX IN, assistant de calibration | Clic propre dans le casque, offset mesuré |
 | **2. Scoring** ✅ | `packages/core` (matching, métriques) + tests par rejeu de fichiers MIDI enregistrés, coloration des notes | Paradiddle noté au ms près |
 | **3. Exercices et progression locale** ✅ | Modèle d'exercice, gabarits (rudiments, grooves, lecture), contrôleur de tempo, SQLite, historique | Séance complète sans IA |
-| **4. Coach IA** | `LlmProvider` (Anthropic, Umans, CLI Claude), outils, génération et validation d'alphaTex, plan du jour, feedback vocal | L'IA adapte la séance |
+| **4. Coach IA** ✅ | `LlmProvider` (Anthropic, Umans, CLI Claude), outils, génération et validation d'alphaTex, plan du jour, feedback vocal | L'IA adapte la séance |
 | **5. Morceaux GP** | Indexeur, segments, heatmap, (Demucs, audio réel) | Je travaille un morceau de ma bibliothèque |
 | **6. Confort** | Contrôle par les pads, plein écran pupitre, Electron, tableaux de bord de progression | Usage quotidien |
 

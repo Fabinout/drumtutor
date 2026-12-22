@@ -3,12 +3,54 @@
  * 127.0.0.1:8787 par le proxy Vite).
  */
 import type {
+  Debrief,
   Decision,
+  Exercise,
   ExerciseProgress,
+  NextStep,
   PlayedHit,
+  SessionPlan,
   TakeRecord,
   TakeStats,
 } from "@laurent/core";
+
+/** Fournisseur du coach IA, tel que renvoyé par /api/coach/config. */
+export type CoachProviderName =
+  | "anthropic"
+  | "umans"
+  | "claude-cli"
+  | "umans-cli";
+
+/** Réglages du coach IA. */
+export interface CoachConfig {
+  provider: CoachProviderName;
+  model: string;
+  monthlyCapUsd: number;
+}
+
+/** Description d'un fournisseur : disponibilité et modèles proposés. */
+export interface CoachProviderInfo {
+  name: CoachProviderName;
+  label: string;
+  configured: boolean;
+  models: string[];
+}
+
+/** Réponse de GET /api/coach/config. */
+export interface CoachConfigResponse {
+  config: CoachConfig;
+  providers: CoachProviderInfo[];
+}
+
+/** Usage et plafond du coach (réponse de GET /api/coach/usage). */
+export interface CoachUsage {
+  todayUsd: number;
+  monthUsd: number;
+  calls: number;
+  byKind: Record<string, { calls: number; usd: number }>;
+  cap: number;
+  capReached: boolean;
+}
 
 /** Erreur d'appel à l'API ; `status` vaut null si le serveur est injoignable. */
 export class ApiError extends Error {
@@ -105,4 +147,61 @@ export async function deleteTake(id: number): Promise<void> {
 export async function getTakeStats(id: number): Promise<TakeStats> {
   const data = await request<{ stats: TakeStats }>(`/api/takes/${id}/stats`);
   return data.stats;
+}
+
+/** Catalogue complet du serveur : gabarits + exercices générés par le coach. */
+export async function getExercises(): Promise<Exercise[]> {
+  const data = await request<{ exercises: Exercise[] }>("/api/exercises");
+  return data.exercises;
+}
+
+function postJson<T>(path: string, body: unknown): Promise<T> {
+  return request<T>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+/** Réglages actuels du coach et liste des fournisseurs disponibles. */
+export function getCoachConfig(): Promise<CoachConfigResponse> {
+  return request<CoachConfigResponse>("/api/coach/config");
+}
+
+/** Enregistre les réglages du coach et retourne ceux retenus. */
+export async function putCoachConfig(cfg: CoachConfig): Promise<CoachConfig> {
+  const data = await request<{ config: CoachConfig }>("/api/coach/config", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(cfg),
+  });
+  return data.config;
+}
+
+/** Dépenses du coach (jour, mois, par type d'appel) et état du plafond. */
+export function getCoachUsage(): Promise<CoachUsage> {
+  return request<CoachUsage>("/api/coach/usage");
+}
+
+/** Plan de séance pour la durée demandée (erreurs 402/502 -> ApiError). */
+export function coachPlan(opts: { minutes: number }): Promise<SessionPlan> {
+  return postJson<SessionPlan>("/api/coach/plan", opts);
+}
+
+/** Conseil du coach après une prise (erreurs 402/502 -> ApiError). */
+export function coachNext(opts: {
+  exerciseId: string;
+  takeId?: number;
+}): Promise<NextStep> {
+  return postJson<NextStep>("/api/coach/next", opts);
+}
+
+/** Crée un exercice à partir d'une demande libre (erreurs 402/502 -> ApiError). */
+export function coachGenerate(opts: { request: string }): Promise<Exercise> {
+  return postJson<Exercise>("/api/coach/generate", opts);
+}
+
+/** Bilan des prises depuis la date donnée (erreurs 402/502 -> ApiError). */
+export function coachDebrief(opts: { sinceIso: string }): Promise<Debrief> {
+  return postJson<Debrief>("/api/coach/debrief", opts);
 }

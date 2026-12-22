@@ -238,3 +238,19 @@ describe("parseSticking", () => {
     expect(() => parseSticking("D X")).toThrow(/Doigté invalide/);
   });
 });
+
+describe("validateDrumBody : jouabilité", () => {
+  it("refuse ride et cloche au même instant (une seule main)", () => {
+    const v = validateDrumBody("(K R RB).8 R.8 (S R).8 R.8 (K R).8 R.8 (S R).8 R.8 |");
+    expect(v.ok).toBe(false);
+    expect(v.errors.join(" ")).toMatch(/mesure 1, coup 1 : ride/);
+  });
+  it("refuse trois notes pour les mains", () => {
+    const v = validateDrumBody("(S H C).4 H.4 (S H).4 H.4 |");
+    expect(v.ok).toBe(false);
+    expect(v.errors.join(" ")).toMatch(/3 notes pour les mains/);
+  });
+  it("accepte grosse caisse + pédale de charleston + 2 mains", () => {
+    expect(validateDrumBody("(K HP S C).4 H.4 (S H).4 H.4 |").ok).toBe(true);
+  });
+});

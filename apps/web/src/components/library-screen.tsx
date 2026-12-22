@@ -12,10 +12,11 @@ import {
   type FeedbackPhase,
 } from "@laurent/core";
 import { ApiError, getProgressAll } from "../api.ts";
+import { useCatalog } from "../exercises/use-catalog.ts";
 import { hrefTo } from "../routing.ts";
 
-const CATALOG = buildCatalog();
-const CATALOG_BY_ID = new Map<string, Exercise>(CATALOG.map((ex) => [ex.id, ex]));
+const BASE_CATALOG = buildCatalog();
+const BASE_BY_ID = new Map<string, Exercise>(BASE_CATALOG.map((ex) => [ex.id, ex]));
 
 const CATEGORY_ORDER: readonly { key: ExerciseCategory; title: string }[] = [
   { key: "groove", title: "Grooves" },
@@ -55,9 +56,17 @@ function tempoRatio(ex: Exercise, progress: ExerciseProgress): number {
   return Math.max(0, Math.min(1, (progress.currentBpm - ex.tempo.start) / span));
 }
 
+/** Exercice créé par le coach (identifiant préfixé « gen- »). */
+function isGenerated(ex: Exercise): boolean {
+  return ex.id.startsWith("gen-");
+}
+
 /** Jusqu'à 3 suggestions : commencés non maîtrisés les moins récents, puis jamais commencés. */
-function suggestExercises(progressById: Record<string, ExerciseProgress>): Exercise[] {
-  const started = CATALOG.filter((ex) => {
+function suggestExercises(
+  exercises: Exercise[],
+  progressById: Record<string, ExerciseProgress>,
+): Exercise[] {
+  const started = exercises.filter((ex) => {
     const p = progressById[ex.id];
     return p !== undefined && p.takes > 0 && !p.mastered;
   }).sort((a, b) => {
@@ -66,7 +75,7 @@ function suggestExercises(progressById: Record<string, ExerciseProgress>): Exerc
     return (Number.isNaN(da) ? 0 : da) - (Number.isNaN(db) ? 0 : db);
   });
 
-  const neverStarted = CATALOG.filter((ex) => {
+  const neverStarted = exercises.filter((ex) => {
     const p = progressById[ex.id];
     return p === undefined || p.takes === 0;
   }).sort((a, b) => a.level - b.level);
@@ -94,6 +103,7 @@ function PhaseBadge({ progress }: { progress: ExerciseProgress }) {
 }
 
 export function LibraryScreen() {
+  const { exercises: catalog, serverError: catalogError } = useCatalog();
   const [progressById, setProgressById] = useState<Record<string, ExerciseProgress>>({});
   const [error, setError] = useState<string | null>(null);
   const [levelFilter, setLevelFilter] = useState<number | "all">("all");
@@ -122,14 +132,17 @@ export function LibraryScreen() {
 
   const suggestions = useMemo(() => {
     if (error !== null) return [];
-    return suggestExercises(progressById);
-  }, [progressById, error]);
+    return suggestExercises(catalog, progressById);
+  }, [catalog, progressById, error]);
 
   const visible = (ex: Exercise): boolean => {
     if (levelFilter !== "all" && ex.level !== levelFilter) return false;
     if (hideMastered && progressOf(ex).mastered) return false;
     return true;
   };
+
+  const generated = catalog.filter((ex) => isGenerated(ex) && visible(ex));
+  const shownError = error ?? catalogError;
 
   return (
     <div class="flex-1 min-h-0 overflow-auto p-6 space-y-6">
@@ -140,9 +153,9 @@ export function LibraryScreen() {
         </p>
       </header>
 
-      {error !== null && (
+      {shownError !== null && (
         <p class="rounded border border-[var(--color-orange)] bg-[var(--color-surface)] px-4 py-3 text-sm text-[var(--color-orange)]">
-          {error}
+          {shownError}
         </p>
       )}
 
@@ -212,8 +225,79 @@ export function LibraryScreen() {
         </label>
       </section>
 
+      {generated.length > 0 && (
+        <section class="space-y-3">
+          <h2 class="text-lg font-bold">
+            Créés par le coach{" "}
+            <span class="text-sm font-normal text-[var(--color-text-dim)]">
+              ({generated.length})
+            </span>
+          </h2>
+          <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {generated.map((ex) => {
+              const p = progressOf(ex);
+              const ratio = tempoRatio(ex, p);
+              const barColor = p.mastered ? "var(--color-green)" : "var(--color-accent)";
+              return (
+                <article
+                  key={ex.id}
+                  class="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 flex flex-col gap-3"
+                >
+                  <div class="flex items-start justify-between gap-2">
+                    <h3 class="font-bold text-sm">{ex.title}</h3>
+                    <span
+                      class="text-[var(--color-accent)] text-xs whitespace-nowrap"
+                      title={`Niveau ${ex.level} sur 5`}
+                    >
+                      {levelDots(ex.level)}
+                    </span>
+                  </div>
+
+                  <p class="text-xs text-[var(--color-text-dim)] line-clamp-2">{ex.focus}</p>
+
+                  <div class="space-y-1">
+                    <div class="flex items-center justify-between text-sm">
+                      <span>
+                        {p.currentBpm} → {ex.tempo.target} BPM
+                      </span>
+                      <span class="text-xs text-[var(--color-text-dim)]">
+                        départ {ex.tempo.start}
+                      </span>
+                    </div>
+                    <div class="h-2 rounded bg-[var(--color-border)] overflow-hidden">
+                      <div
+                        class="h-full rounded"
+                        style={{ width: `${ratio * 100}%`, background: barColor }}
+                      />
+                    </div>
+                  </div>
+
+                  <div class="flex items-center justify-between gap-2 text-xs">
+                    <PhaseBadge progress={p} />
+                    <span class="text-[var(--color-text-dim)]">
+                      {p.takes === 0
+                        ? "aucune prise"
+                        : `${p.takes} prise${p.takes > 1 ? "s" : ""}${p.lastDateIso ? ` · ${formatDateFr(p.lastDateIso)}` : ""}`}
+                    </span>
+                  </div>
+
+                  <a
+                    href={hrefTo("#/exercice", { id: ex.id })}
+                    class="mt-auto self-start px-4 py-1.5 rounded bg-[var(--color-accent)] text-black text-sm font-bold"
+                  >
+                    Travailler
+                  </a>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {CATEGORY_ORDER.map(({ key, title }) => {
-        const exercises = CATALOG.filter((ex) => ex.category === key && visible(ex));
+        const exercises = catalog.filter(
+          (ex) => ex.category === key && !isGenerated(ex) && visible(ex),
+        );
         if (exercises.length === 0) return null;
         return (
           <section key={key} class="space-y-3">
@@ -285,7 +369,7 @@ export function LibraryScreen() {
         );
       })}
 
-      {CATALOG.every((ex) => !visible(ex)) && (
+      {catalog.every((ex) => !visible(ex)) && (
         <p class="text-sm text-[var(--color-text-dim)]">
           Aucun exercice ne correspond aux filtres.
         </p>
@@ -294,7 +378,7 @@ export function LibraryScreen() {
   );
 }
 
-/** Titre d'un exercice du catalogue, ou son identifiant s'il est inconnu. */
+/** Titre d'un exercice du catalogue intégré, ou son identifiant s'il est inconnu. */
 export function exerciseTitle(exerciseId: string): string {
-  return CATALOG_BY_ID.get(exerciseId)?.title ?? exerciseId;
+  return BASE_BY_ID.get(exerciseId)?.title ?? exerciseId;
 }
