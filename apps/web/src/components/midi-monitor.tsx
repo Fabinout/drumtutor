@@ -8,10 +8,10 @@ import {
   HIHAT_PEDAL_CC,
   TD4_PADS,
   padForInputNote,
-  parseMidiMessage,
   type MidiEvent,
   type PadId,
 } from "@laurent/core";
+import { midiHub } from "../engine/midi-hub.ts";
 
 interface Row {
   id: number;
@@ -35,17 +35,9 @@ export function MidiMonitor() {
   const lastNoteOn = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!navigator.requestMIDIAccess) {
-      setError("Ce navigateur ne gère pas Web MIDI. Utilise Chrome ou Edge.");
-      return;
-    }
-    let access: MIDIAccess | null = null;
+    let cancelled = false;
 
-    const onMessage = (device: string) => (e: MIDIMessageEvent) => {
-      if (!e.data) return;
-      const event = parseMidiMessage(e.data, e.timeStamp);
-      if (!event) return;
-
+    const unsubscribe = midiHub.subscribe((event, device) => {
       let deltaMs: number | undefined;
       if (event.type === "noteon") {
         if (lastNoteOn.current !== null) deltaMs = event.time - lastNoteOn.current;
@@ -62,32 +54,22 @@ export function MidiMonitor() {
         return; // le CC4 arrive en rafale : on ne l'ajoute pas au journal
       }
       setRows((r) => [{ id: ++seq.current, event, device, deltaMs }, ...r].slice(0, MAX_ROWS));
-    };
+    });
 
-    const attach = () => {
-      if (!access) return;
-      const names: string[] = [];
-      for (const input of access.inputs.values()) {
-        const name = input.name ?? input.id;
-        names.push(name);
-        input.onmidimessage = onMessage(name);
-      }
-      setInputs(names);
-    };
+    const unsubscribeDevices = midiHub.onDevicesChange(() => {
+      if (!cancelled) setInputs(midiHub.inputNames);
+    });
 
-    navigator
-      .requestMIDIAccess()
-      .then((a) => {
-        access = a;
-        attach();
-        a.onstatechange = attach;
-      })
-      .catch((e: unknown) => setError(`Accès MIDI refusé : ${String(e)}`));
+    void midiHub.init().then(() => {
+      if (cancelled) return;
+      setInputs(midiHub.inputNames);
+      setError(midiHub.error);
+    });
 
     return () => {
-      if (!access) return;
-      access.onstatechange = null;
-      for (const input of access.inputs.values()) input.onmidimessage = null;
+      cancelled = true;
+      unsubscribe();
+      unsubscribeDevices();
     };
   }, []);
 

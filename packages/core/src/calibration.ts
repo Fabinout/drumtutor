@@ -27,6 +27,14 @@ export interface CalibrationOptions {
   minHits?: number;
 }
 
+/** Facteur qui transforme le MAD en estimation de l'écart-type (loi normale). */
+const MAD_TO_SIGMA = 1.4826;
+/**
+ * Écart minimal à la médiane pour qu'un coup soit aberrant. Sans ce plancher, un jeu
+ * très régulier (MAD ≈ 0) ferait rejeter des coups décalés de 1 ms.
+ */
+const MIN_OUTLIER_MS = 20;
+
 function median(values: number[]): number {
   if (values.length === 0) return NaN;
   const sorted = [...values].sort((a, b) => a - b);
@@ -37,7 +45,8 @@ function median(values: number[]): number {
 
 /**
  * Associe les clics attendus aux coups, rejette les valeurs aberrantes
- * (|delta - médiane| > 3 * MAD) et renvoie le décalage médian et le jitter.
+ * (|delta - médiane| > max(3 σ robuste, 20 ms), σ robuste = 1,4826 × MAD)
+ * et renvoie le décalage médian et le jitter.
  */
 export function computeCalibration(
   expectedMs: number[],
@@ -103,7 +112,7 @@ export function computeCalibration(
   const mad = median(deltas.map((d) => Math.abs(d - med)));
   const matches: CalibrationMatch[] = pairs.map((p) => ({
     ...p,
-    outlier: mad > 0 && Math.abs(p.deltaMs - med) > 3 * mad,
+    outlier: Math.abs(p.deltaMs - med) > Math.max(3 * MAD_TO_SIGMA * mad, MIN_OUTLIER_MS),
   }));
 
   const retained = matches.filter((m) => !m.outlier).map((m) => m.deltaMs);

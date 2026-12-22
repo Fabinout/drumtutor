@@ -55,12 +55,13 @@ describe("computeCalibration", () => {
     expect(() => computeCalibration([1000], [1400], { minHits: 1 })).toThrow();
   });
 
-  it("ne rejette rien si MAD = 0", () => {
+  it("rejette quand même un coup très aberrant si MAD = 0 (plancher de 20 ms)", () => {
     const hits = expected.map((t) => t + 10);
     hits[0] = expected[0] + 200; // un seul écart -> MAD = 0
     const res = computeCalibration(expected, hits);
-    expect(res.rejected).toBe(0);
-    expect(res.used).toBe(16);
+    expect(res.rejected).toBe(1);
+    expect(res.used).toBe(15);
+    expect(res.jitterMs).toBe(0);
   });
 });
 
@@ -73,5 +74,16 @@ describe("computeCalibration : jitter", () => {
     expect(r.offsetMs).toBe(10);
     expect(r.rejected).toBe(0); // MAD = 0 -> aucun rejet
     expect(r.jitterMs).toBeCloseTo(8, 9);
+  });
+});
+
+describe("computeCalibration : jeu très régulier", () => {
+  it("ne rejette pas des coups à 1 ms près quand le MAD est presque nul", () => {
+    const expected = Array.from({ length: 16 }, (_, i) => 1000 + i * 600);
+    const noise = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0];
+    const r = computeCalibration(expected, expected.map((e, i) => e + 40 + noise[i]));
+    expect(r.rejected).toBe(0);
+    expect(r.used).toBe(16);
+    expect(r.offsetMs).toBe(40);
   });
 });
