@@ -33,12 +33,10 @@ function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-const CARD =
-  "rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 space-y-4";
 const PRIMARY_BUTTON =
-  "px-4 py-1.5 rounded bg-[var(--color-accent)] text-black text-sm font-bold disabled:opacity-50";
+  "h-8 px-4 rounded bg-[var(--color-accent)] text-black text-sm font-bold disabled:opacity-50";
 const INPUT =
-  "rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-sm";
+  "h-8 rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-sm";
 
 export function CoachSettings() {
   const [config, setConfig] = useState<CoachConfig | null>(null);
@@ -148,18 +146,25 @@ export function CoachSettings() {
     return `${usd.toFixed(2)} $`;
   };
 
-  return (
-    <section class={CARD}>
-      <h2 class="font-bold">Réglages et coût</h2>
+  const kindRows = usage === null
+    ? []
+    : KIND_LABELS.map(([kind, label]) => ({
+        kind,
+        label,
+        calls: usage.byKind[kind]?.calls ?? 0,
+        usd: usage.byKind[kind]?.usd ?? 0,
+      })).filter((row) => row.calls > 0);
 
+  return (
+    <section class="space-y-4">
       {usage !== null && usage.capReached && (
-        <p class="rounded border border-[var(--color-red)] px-4 py-3 text-sm text-[var(--color-red)]">
+        <p class="text-sm text-[var(--color-red)]">
           Plafond mensuel atteint ({usage.monthUsd.toFixed(2)} $ sur {usage.cap.toFixed(2)} $) :
           le coach IA est désactivé jusqu'au mois prochain.
         </p>
       )}
 
-      {configError !== null && <p class="text-sm text-[var(--color-orange)]">{configError}</p>}
+      {configError !== null && <p class="text-sm text-[var(--color-red)]">{configError}</p>}
       {configLoading && (
         <p class="text-sm text-[var(--color-text-dim)]">Chargement des réglages…</p>
       )}
@@ -226,43 +231,40 @@ export function CoachSettings() {
         </button>
 
         {configSaved && (
-          <span class="text-xs text-[var(--color-green)] pb-1.5">Réglages enregistrés.</span>
+          <span class="flex items-center h-8 text-xs text-[var(--color-green)]">
+            Réglages enregistrés.
+          </span>
         )}
       </div>
 
-      {usageError !== null && <p class="text-sm text-[var(--color-orange)]">{usageError}</p>}
+      {usageError !== null && <p class="text-sm text-[var(--color-red)]">{usageError}</p>}
 
       {usage !== null && (
-        <div class="space-y-2 border-t border-[var(--color-border)] pt-4 text-sm">
-          <div class="flex flex-wrap gap-6 tabular-nums">
-            <span>
-              <span class="text-[var(--color-text-dim)]">Aujourd'hui : </span>
-              {formatSpend(usage.todayUsd)}
-            </span>
-            <span>
-              <span class="text-[var(--color-text-dim)]">Ce mois : </span>
-              {formatSpend(usage.monthUsd)}
-            </span>
-            <span>
-              <span class="text-[var(--color-text-dim)]">Appels : </span>
-              {usage.calls}
-            </span>
-          </div>
-          <div class="space-y-1">
-            <h3 class="font-bold">Détail par type d'appel</h3>
-            <ul class="space-y-0.5 text-xs text-[var(--color-text-dim)] tabular-nums">
-              {KIND_LABELS.map(([kind, label]) => {
-                const detail = usage.byKind[kind];
-                const calls = detail?.calls ?? 0;
-                const usd = detail?.usd ?? 0;
-                return (
-                  <li key={kind}>
-                    {label} : {calls} appel{calls > 1 ? "s" : ""} · {usd.toFixed(2)} $
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
+        <div class="space-y-3 text-sm">
+          <p class="tabular-nums">
+            <span class="text-[var(--color-text-dim)]">Ce mois : </span>
+            {formatSpend(usage.monthUsd)}
+          </p>
+          {kindRows.length > 0 && (
+            <table class="tabular-nums">
+              <thead>
+                <tr class="text-left text-[var(--color-text-dim)]">
+                  <th class="pr-8 pb-1 font-normal">Type</th>
+                  <th class="pr-8 pb-1 font-normal text-right">Appels</th>
+                  <th class="pb-1 font-normal text-right">Coût</th>
+                </tr>
+              </thead>
+              <tbody>
+                {kindRows.map((row) => (
+                  <tr key={row.kind} class="border-t border-[var(--color-border)]">
+                    <td class="pr-8 py-1">{row.label}</td>
+                    <td class="pr-8 py-1 text-right">{row.calls}</td>
+                    <td class="py-1 text-right">{row.usd.toFixed(2)} $</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       )}
     </section>

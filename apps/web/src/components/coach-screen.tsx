@@ -36,6 +36,23 @@ function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+interface ScreenError {
+  message: string;
+  /** Vrai si l'erreur empêche l'action (plafond atteint, fournisseur indisponible…). */
+  blocking: boolean;
+}
+
+function errorInfo(e: unknown): ScreenError {
+  const message = errorMessage(e);
+  if (e instanceof ApiError) {
+    return {
+      message,
+      blocking: e.status === null || e.status === 402 || e.status === 502,
+    };
+  }
+  return { message, blocking: true };
+}
+
 /** Clé locale du jour (AAAA-MM-JJ) pour dater le dernier plan. */
 function localDateKey(date = new Date()): string {
   const y = date.getFullYear();
@@ -99,15 +116,23 @@ function formatDateTimeFr(iso: string): string {
   return date.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
 }
 
-const CARD =
-  "rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 space-y-4";
 const PRIMARY_BUTTON =
   "px-4 py-1.5 rounded bg-[var(--color-accent)] text-black text-sm font-bold disabled:opacity-50";
+const SECONDARY_BUTTON =
+  "px-4 py-1.5 rounded border border-[var(--color-border)] text-sm hover:bg-[var(--color-border)] disabled:opacity-50";
 const INPUT =
   "rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-sm";
 
-function ErrorLine({ message }: { message: string }) {
-  return <p class="text-sm text-[var(--color-orange)]">{message}</p>;
+function ErrorLine({ error }: { error: ScreenError }) {
+  return (
+    <p
+      class={`text-sm ${
+        error.blocking ? "text-[var(--color-red)]" : "text-[var(--color-text-dim)]"
+      }`}
+    >
+      {error.message}
+    </p>
+  );
 }
 
 /** Rendu alphaTab en lecture seule d'une partition (sans lecteur). */
@@ -150,18 +175,18 @@ export function CoachScreen() {
     loadTodayPlan(),
   );
   const [planBusy, setPlanBusy] = useState(false);
-  const [planError, setPlanError] = useState<string | null>(null);
+  const [planError, setPlanError] = useState<ScreenError | null>(null);
 
   // --- Créer un exercice ---
   const [request, setRequest] = useState("");
   const [generated, setGenerated] = useState<Exercise | null>(null);
   const [genBusy, setGenBusy] = useState(false);
-  const [genError, setGenError] = useState<string | null>(null);
+  const [genError, setGenError] = useState<ScreenError | null>(null);
 
   // --- Bilan de la séance ---
   const [debrief, setDebrief] = useState<Debrief | null>(null);
   const [debriefBusy, setDebriefBusy] = useState(false);
-  const [debriefError, setDebriefError] = useState<string | null>(null);
+  const [debriefError, setDebriefError] = useState<ScreenError | null>(null);
 
   const preparePlan = async () => {
     setPlanBusy(true);
@@ -170,7 +195,7 @@ export function CoachScreen() {
       const plan = await coachPlan({ minutes });
       setStoredPlan(savePlan(plan));
     } catch (e: unknown) {
-      setPlanError(errorMessage(e));
+      setPlanError(errorInfo(e));
     } finally {
       setPlanBusy(false);
     }
@@ -186,7 +211,7 @@ export function CoachScreen() {
       setGenerated(ex);
       reloadCatalog();
     } catch (e: unknown) {
-      setGenError(errorMessage(e));
+      setGenError(errorInfo(e));
     } finally {
       setGenBusy(false);
     }
@@ -199,17 +224,17 @@ export function CoachScreen() {
       const result = await coachDebrief({ sinceIso: startOfLocalDayIso() });
       setDebrief(result);
     } catch (e: unknown) {
-      setDebriefError(errorMessage(e));
+      setDebriefError(errorInfo(e));
     } finally {
       setDebriefBusy(false);
     }
   };
 
   return (
-    <div class="flex-1 min-h-0 overflow-auto p-6 space-y-6">
+    <div class="flex-1 min-h-0 overflow-auto p-6 space-y-8">
       <h1 class="text-xl font-bold">Coach</h1>
 
-      <section class={CARD}>
+      <section class="space-y-3">
         <h2 class="font-bold">Séance du jour</h2>
         <div class="flex flex-wrap items-end gap-4 text-sm">
           <label class="space-y-1">
@@ -237,10 +262,10 @@ export function CoachScreen() {
           </button>
         </div>
 
-        {planError !== null && <ErrorLine message={planError} />}
+        {planError !== null && <ErrorLine error={planError} />}
 
         {storedPlan !== null && (
-          <div class="space-y-3 border-t border-[var(--color-border)] pt-4">
+          <div class="space-y-3">
             <p class="text-xs text-[var(--color-text-dim)]">
               Plan enregistré le {formatDateTimeFr(storedPlan.savedAtIso)}
             </p>
@@ -249,28 +274,27 @@ export function CoachScreen() {
               <span class="text-[var(--color-text-dim)]">Focus : </span>
               {storedPlan.plan.focus}
             </p>
-            <ul class="space-y-2">
+            <ul>
               {storedPlan.plan.blocks.map((block, index) => {
                 const title = byId.get(block.exerciseId)?.title ?? block.exerciseId;
                 return (
-                  <li
-                    key={`${block.exerciseId}-${index}`}
-                    class="flex flex-wrap items-center justify-between gap-3 rounded border border-[var(--color-border)] px-3 py-2 text-sm"
-                  >
-                    <div class="space-y-0.5">
-                      <div>
-                        <span class="font-bold">{title}</span>
-                        <span class="text-[var(--color-text-dim)] ml-2 tabular-nums">
-                          {block.minutes} min
-                        </span>
-                      </div>
-                      <div class="text-xs text-[var(--color-text-dim)]">{block.goal}</div>
-                    </div>
+                  <li key={`${block.exerciseId}-${index}`}>
                     <a
                       href={hrefTo("#/exercice", { id: block.exerciseId })}
-                      class={PRIMARY_BUTTON}
+                      class="grid grid-cols-[1fr_auto_auto] items-center gap-4 rounded px-2 py-2 -mx-2 text-sm hover:bg-[var(--color-border)]"
                     >
-                      Travailler
+                      <span class="min-w-0">
+                        <span class="block font-bold">{title}</span>
+                        <span class="block text-xs text-[var(--color-text-dim)]">
+                          {block.goal}
+                        </span>
+                      </span>
+                      <span class="text-right text-[var(--color-text-dim)] tabular-nums whitespace-nowrap">
+                        {block.minutes} min
+                      </span>
+                      <span aria-hidden="true" class="text-xl text-[var(--color-text-dim)]">
+                        ›
+                      </span>
                     </a>
                   </li>
                 );
@@ -280,7 +304,7 @@ export function CoachScreen() {
         )}
       </section>
 
-      <section class={CARD}>
+      <section class="space-y-3">
         <h2 class="font-bold">Créer un exercice</h2>
         <div class="space-y-2">
           <textarea
@@ -295,28 +319,33 @@ export function CoachScreen() {
             type="button"
             disabled={genBusy || request.trim() === ""}
             onClick={() => void createExercise()}
-            class={PRIMARY_BUTTON}
+            class={SECONDARY_BUTTON}
           >
-            {genBusy ? "Le coach réfléchit…" : "Créer"}
+            {genBusy ? "Le coach réfléchit…" : "Créer l'exercice"}
           </button>
         </div>
 
-        {genError !== null && <ErrorLine message={genError} />}
+        {genError !== null && <ErrorLine error={genError} />}
 
         {generated !== null && (
-          <div class="space-y-3 border-t border-[var(--color-border)] pt-4">
+          <div class="space-y-3">
             <div class="space-y-1">
               <h3 class="font-bold">{generated.title}</h3>
               <p class="text-sm text-[var(--color-text-dim)]">{generated.focus}</p>
-              <p class="text-xs text-[var(--color-text-dim)]">
-                {CATEGORY_LABELS[generated.category]} · Niveau {generated.level} · Tempo{" "}
-                {generated.tempo.start} → {generated.tempo.target} BPM
-              </p>
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--color-text-dim)]">
+                <span>{CATEGORY_LABELS[generated.category]}</span>
+                <span>
+                  Niveau <span class="tabular-nums">{generated.level}</span>
+                </span>
+                <span class="tabular-nums">
+                  Tempo {generated.tempo.start} → {generated.tempo.target} BPM
+                </span>
+              </div>
             </div>
             <ScorePreview key={generated.id} exercise={generated} />
             <a
               href={hrefTo("#/exercice", { id: generated.id })}
-              class={`${PRIMARY_BUTTON} inline-block`}
+              class={`${SECONDARY_BUTTON} inline-block`}
             >
               Travailler
             </a>
@@ -324,23 +353,23 @@ export function CoachScreen() {
         )}
       </section>
 
-      <section class={CARD}>
+      <section class="space-y-3">
         <h2 class="font-bold">Bilan de la séance</h2>
         <div>
           <button
             type="button"
             disabled={debriefBusy}
             onClick={() => void runDebrief()}
-            class={PRIMARY_BUTTON}
+            class={SECONDARY_BUTTON}
           >
             {debriefBusy ? "Le coach réfléchit…" : "Faire le bilan"}
           </button>
         </div>
 
-        {debriefError !== null && <ErrorLine message={debriefError} />}
+        {debriefError !== null && <ErrorLine error={debriefError} />}
 
         {debrief !== null && (
-          <div class="space-y-3 border-t border-[var(--color-border)] pt-4 text-sm">
+          <div class="space-y-3 text-sm">
             <p class="text-base font-bold">{debrief.message}</p>
             <div class="space-y-1">
               <h3 class="font-bold">Points forts</h3>

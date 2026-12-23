@@ -1,13 +1,22 @@
 /**
  * Historique des prises : tableau filtrable par exercice, suppression et
- * graphique d'évolution (score et tempo) pour l'exercice sélectionné.
+ * graphiques d'évolution (score et tempo) pour l'exercice sélectionné.
  */
 import { useEffect, useMemo, useState } from "preact/hooks";
 import type { TakeRecord } from "@laurent/core";
 import { ApiError, deleteTake, listTakes } from "../api.ts";
+import { hrefTo, useHashParams } from "../routing.ts";
 import { exerciseTitle } from "./library-screen.tsx";
 
 type TakeWithId = TakeRecord & { id: number };
+
+const PAGE_SIZE = 20;
+
+const SECONDARY_BUTTON =
+  "px-4 py-1.5 rounded border border-[var(--color-border)] text-sm hover:bg-[var(--color-border)] disabled:opacity-50";
+
+const ROW_GRID =
+  "grid grid-cols-[10rem_minmax(8rem,1fr)_4rem_4.5rem_4rem_5rem_5.5rem_1.5rem] items-center gap-4";
 
 function errorMessage(e: unknown): string {
   if (e instanceof ApiError) return e.message;
@@ -24,12 +33,6 @@ function formatDateFr(iso: string): string {
     hour: "2-digit",
     minute: "2-digit",
   });
-}
-
-function formatShortDateFr(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleDateString("fr-FR", { day: "2-digit", month: "short" });
 }
 
 function formatSignedMs(v: number | null): string {
@@ -50,7 +53,7 @@ function modeLabel(mode: TakeRecord["mode"]): string {
 const SCORE_COLOR = "var(--color-accent)";
 const TEMPO_COLOR = "var(--color-blue)";
 
-/** Graphique SVG maison : score (axe gauche) et tempo (axe droit) dans le temps. */
+/** Graphique SVG maison : score puis tempo empilés, partageant l'axe X (numéro de prise). */
 function ProgressChart({ takes }: { takes: TakeWithId[] }) {
   const ordered = useMemo(
     () =>
@@ -63,25 +66,26 @@ function ProgressChart({ takes }: { takes: TakeWithId[] }) {
     [takes],
   );
 
-  const W = 720;
-  const H = 300;
-  const LEFT = 48;
-  const RIGHT = 52;
-  const TOP = 28;
-  const BOTTOM = 36;
+  // Largeur proche de celle de l'écran : le SVG s'affiche à peu près à l'échelle 1, textes lisibles et graphique bas.
+  const W = 1400;
+  const LEFT = 44;
+  const RIGHT = 12;
+  const TOP = 18;
+  const SCORE_H = 120;
+  const GAP = 44;
+  const TEMPO_H = 64;
+  const X_LABEL_H = 22;
+  const H = TOP + SCORE_H + GAP + TEMPO_H + X_LABEL_H;
   const plotW = W - LEFT - RIGHT;
-  const plotH = H - TOP - BOTTOM;
 
-  const times = ordered.map((take, index) => {
-    const parsed = Date.parse(take.dateIso);
-    return Number.isNaN(parsed) ? index : parsed;
-  });
-  const minT = Math.min(...times);
-  const maxT = Math.max(...times);
-  const xFor = (t: number): number =>
-    maxT === minT ? LEFT + plotW / 2 : LEFT + ((t - minT) / (maxT - minT)) * plotW;
+  const tempoTop = TOP + SCORE_H + GAP;
+  const tempoBottom = tempoTop + TEMPO_H;
+
+  const count = ordered.length;
+  const xFor = (index: number): number =>
+    count <= 1 ? LEFT + plotW / 2 : LEFT + (index / (count - 1)) * plotW;
   const yScore = (score: number): number =>
-    TOP + (1 - Math.max(0, Math.min(100, score)) / 100) * plotH;
+    TOP + (1 - Math.max(0, Math.min(100, score)) / 100) * SCORE_H;
 
   const bpms = ordered.map((take) => take.bpm);
   let tempoMin = Math.floor((Math.min(...bpms) - 5) / 10) * 10;
@@ -89,19 +93,19 @@ function ProgressChart({ takes }: { takes: TakeWithId[] }) {
   if (tempoMin < 0) tempoMin = 0;
   if (tempoMax <= tempoMin) tempoMax = tempoMin + 20;
   const yTempo = (bpm: number): number =>
-    TOP + (1 - (bpm - tempoMin) / (tempoMax - tempoMin)) * plotH;
+    tempoTop + (1 - (bpm - tempoMin) / (tempoMax - tempoMin)) * TEMPO_H;
 
-  const scoreTicks = [0, 25, 50, 75, 100];
+  const scoreTicks = [0, 50, 100];
   const tempoTicks = [tempoMin, (tempoMin + tempoMax) / 2, tempoMax];
 
   const scorePoints = ordered.map((take, i) => ({
     take,
-    x: xFor(times[i]),
+    x: xFor(i),
     y: yScore(take.score),
   }));
   const tempoPoints = ordered.map((take, i) => ({
     take,
-    x: xFor(times[i]),
+    x: xFor(i),
     y: yTempo(take.bpm),
   }));
 
@@ -114,32 +118,34 @@ function ProgressChart({ takes }: { takes: TakeWithId[] }) {
     fill: blind ? color : "var(--color-surface)",
   });
 
+  // Numéros affichés sur l'axe X : tous jusqu'à 10 prises, puis un sur deux environ.
+  const xStep = count <= 10 ? 1 : Math.ceil(count / 10);
+  const xTickIndexes = ordered
+    .map((_, i) => i)
+    .filter((i) => i % xStep === 0 || i === count - 1);
+
+  const axisTextStyle = { fill: "var(--color-text-dim)" };
+
+  const chartTooltip = (take: TakeWithId): string =>
+    `${formatDateFr(take.dateIso)}, score ${take.score}/100, ${take.bpm} BPM, ${modeLabel(take.mode)}`;
+
   return (
-    <div class="space-y-2">
+    <div class="space-y-3">
       <svg
         viewBox={`0 0 ${W} ${H}`}
         class="w-full h-auto block"
         role="img"
-        aria-label="Évolution du score et du tempo au fil des prises"
+        aria-label="Score et tempo au fil des prises"
       >
         <text x={LEFT} y={12} font-size="11" style={{ fill: SCORE_COLOR }}>
           Score (0-100)
         </text>
-        <text
-          x={W - RIGHT}
-          y={12}
-          font-size="11"
-          text-anchor="end"
-          style={{ fill: TEMPO_COLOR }}
-        >
-          Tempo (BPM)
-        </text>
 
-        {/* Grille et axe gauche (score) */}
+        {/* Grille et axe gauche du score */}
         {scoreTicks.map((tick) => {
           const y = yScore(tick);
           return (
-            <g key={`stitch-${tick}`}>
+            <g key={`score-tick-${tick}`}>
               <line
                 x1={LEFT}
                 x2={LEFT + plotW}
@@ -154,7 +160,7 @@ function ProgressChart({ takes }: { takes: TakeWithId[] }) {
                 font-size="10"
                 text-anchor="end"
                 dominant-baseline="middle"
-                style={{ fill: "var(--color-text-dim)" }}
+                style={axisTextStyle}
               >
                 {tick}
               </text>
@@ -162,151 +168,120 @@ function ProgressChart({ takes }: { takes: TakeWithId[] }) {
           );
         })}
 
-        {/* Axe droit (tempo) */}
+        <text x={LEFT} y={tempoTop - 10} font-size="11" style={{ fill: TEMPO_COLOR }}>
+          Tempo (BPM)
+        </text>
+
+        {/* Grille et axe gauche du tempo */}
         {tempoTicks.map((tick) => {
           const y = yTempo(tick);
           return (
-            <text
-              key={`tempo-tick-${tick}`}
-              x={LEFT + plotW + 6}
-              y={y}
-              font-size="10"
-              text-anchor="start"
-              dominant-baseline="middle"
-              style={{ fill: "var(--color-text-dim)" }}
-            >
-              {Math.round(tick)}
-            </text>
+            <g key={`tempo-tick-${tick}`}>
+              <line
+                x1={LEFT}
+                x2={LEFT + plotW}
+                y1={y}
+                y2={y}
+                style={{ stroke: "var(--color-border)" }}
+                stroke-width="1"
+              />
+              <text
+                x={LEFT - 6}
+                y={y}
+                font-size="10"
+                text-anchor="end"
+                dominant-baseline="middle"
+                style={axisTextStyle}
+              >
+                {Math.round(tick)}
+              </text>
+            </g>
           );
         })}
 
-        {/* Axe horizontal : dates */}
+        {/* Axe X commun : numéro de prise */}
         <line
           x1={LEFT}
           x2={LEFT + plotW}
-          y1={TOP + plotH}
-          y2={TOP + plotH}
+          y1={tempoBottom}
+          y2={tempoBottom}
           style={{ stroke: "var(--color-border)" }}
           stroke-width="1"
         />
-        {ordered.length === 1 ? (
+        {xTickIndexes.map((i) => (
           <text
-            x={LEFT + plotW / 2}
-            y={H - 12}
+            key={`x-${i}`}
+            x={xFor(i)}
+            y={tempoBottom + 14}
             font-size="10"
             text-anchor="middle"
-            style={{ fill: "var(--color-text-dim)" }}
+            style={axisTextStyle}
           >
-            {formatShortDateFr(ordered[0].dateIso)}
+            {i + 1}
           </text>
-        ) : (
-          <>
-            <text
-              x={LEFT}
-              y={H - 12}
-              font-size="10"
-              text-anchor="start"
-              style={{ fill: "var(--color-text-dim)" }}
-            >
-              {formatShortDateFr(ordered[0].dateIso)}
-            </text>
-            <text
-              x={LEFT + plotW}
-              y={H - 12}
-              font-size="10"
-              text-anchor="end"
-              style={{ fill: "var(--color-text-dim)" }}
-            >
-              {formatShortDateFr(ordered[ordered.length - 1].dateIso)}
-            </text>
-          </>
-        )}
+        ))}
 
-        {/* Courbes */}
-        {ordered.length > 1 && (
+        {/* Traits droits entre les points */}
+        {count > 1 && (
           <>
             <polyline
               fill="none"
               stroke-width="2"
-              stroke-linejoin="round"
-              stroke-linecap="round"
               points={polyline(scorePoints)}
               style={{ stroke: SCORE_COLOR }}
             />
             <polyline
               fill="none"
               stroke-width="2"
-              stroke-linejoin="round"
-              stroke-linecap="round"
               points={polyline(tempoPoints)}
               style={{ stroke: TEMPO_COLOR }}
             />
           </>
         )}
 
-        {/* Points du score */}
+        {/* Points du score : carrés pleins (à l'aveugle) ou creux (direct) */}
         {scorePoints.map(({ take, x, y }) => (
-          <circle
+          <rect
             key={`score-${take.id}`}
-            cx={x}
-            cy={y}
-            r={4}
+            x={x - 4}
+            y={y - 4}
+            width={8}
+            height={8}
             style={markerStyle(SCORE_COLOR, take.mode === "blind")}
           >
-            <title>
-              {`${formatDateFr(take.dateIso)} · score ${take.score}/100 · ${modeLabel(take.mode)}`}
-            </title>
-          </circle>
+            <title>{chartTooltip(take)}</title>
+          </rect>
         ))}
 
         {/* Points du tempo */}
         {tempoPoints.map(({ take, x, y }) => (
-          <circle
+          <rect
             key={`tempo-${take.id}`}
-            cx={x}
-            cy={y}
-            r={4}
+            x={x - 4}
+            y={y - 4}
+            width={8}
+            height={8}
             style={markerStyle(TEMPO_COLOR, take.mode === "blind")}
           >
-            <title>
-              {`${formatDateFr(take.dateIso)} · ${take.bpm} BPM · ${modeLabel(take.mode)}`}
-            </title>
-          </circle>
+            <title>{chartTooltip(take)}</title>
+          </rect>
         ))}
       </svg>
 
-      <div class="flex flex-wrap items-center gap-4 text-xs text-[var(--color-text-dim)]">
-        <span class="flex items-center gap-1.5">
-          <span
-            class="inline-block w-4 h-0.5 rounded"
-            style={{ background: SCORE_COLOR }}
-          />
-          Score
-        </span>
-        <span class="flex items-center gap-1.5">
-          <span
-            class="inline-block w-4 h-0.5 rounded"
-            style={{ background: TEMPO_COLOR }}
-          />
-          Tempo
-        </span>
+      <div class="flex flex-wrap items-center gap-6 text-xs text-[var(--color-text-dim)]">
         <span class="flex items-center gap-1.5">
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-            <circle
-              cx="6"
-              cy="6"
-              r="4"
-              style={{ fill: "var(--color-text-dim)" }}
-            />
+            <rect x="2" y="2" width="8" height="8" style={{ fill: "var(--color-text-dim)" }} />
           </svg>
-          À l'aveugle (plein)
+          À l'aveugle
         </span>
         <span class="flex items-center gap-1.5">
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-            <circle
-              cx="6"
-              cy="6"
-              r="4"
+            <rect
+              x="3"
+              y="3"
+              width="6"
+              height="6"
               style={{
                 fill: "var(--color-surface)",
                 stroke: "var(--color-text-dim)",
@@ -314,7 +289,7 @@ function ProgressChart({ takes }: { takes: TakeWithId[] }) {
               }}
             />
           </svg>
-          Direct (creux)
+          Direct
         </span>
       </div>
     </div>
@@ -322,10 +297,18 @@ function ProgressChart({ takes }: { takes: TakeWithId[] }) {
 }
 
 export function HistoryScreen() {
+  const params = useHashParams();
   const [takes, setTakes] = useState<TakeWithId[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<string>("all");
+  const [filter, setFilter] = useState<string>(() => params.get("exercice") ?? "all");
+  const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
   const [busy, setBusy] = useState(false);
+
+  // Un changement de hash (lien de navigation) réaligne le filtre.
+  useEffect(() => {
+    setFilter(params.get("exercice") ?? "all");
+    setVisibleCount(PAGE_SIZE);
+  }, [params]);
 
   const load = () => {
     listTakes({ limit: 200 })
@@ -357,13 +340,20 @@ export function HistoryScreen() {
     return takes.filter((take) => take.exerciseId === filter);
   }, [takes, filter]);
 
-  const chartTakes = useMemo(() => {
-    if (filter === "all" || takes === null) return [];
-    return takes.filter((take) => take.exerciseId === filter);
-  }, [takes, filter]);
+  const visibleTakes = filteredTakes.slice(0, visibleCount);
+
+  const applyFilter = (value: string) => {
+    setFilter(value);
+    setVisibleCount(PAGE_SIZE);
+    history.replaceState(
+      null,
+      "",
+      hrefTo("#/historique", value === "all" ? undefined : { exercice: value }),
+    );
+  };
 
   const onDelete = async (take: TakeWithId) => {
-    const label = `${exerciseTitle(take.exerciseId)} · ${formatDateFr(take.dateIso)}`;
+    const label = `${exerciseTitle(take.exerciseId)} du ${formatDateFr(take.dateIso)}`;
     if (!window.confirm(`Supprimer définitivement la prise « ${label} » ?`)) return;
     setBusy(true);
     try {
@@ -378,18 +368,9 @@ export function HistoryScreen() {
 
   return (
     <div class="flex-1 min-h-0 overflow-auto p-6 space-y-6">
-      <header class="space-y-1">
-        <h1 class="text-xl font-bold">Historique</h1>
-        <p class="text-sm text-[var(--color-text-dim)]">
-          Tes dernières prises, avec le détail du score, du biais et de la régularité.
-        </p>
-      </header>
+      <h1 class="text-xl font-bold">Historique</h1>
 
-      {error !== null && (
-        <p class="rounded border border-[var(--color-orange)] bg-[var(--color-surface)] px-4 py-3 text-sm text-[var(--color-orange)]">
-          {error}
-        </p>
-      )}
+      {error !== null && <p class="text-sm text-[var(--color-red)]">{error}</p>}
 
       {takes === null && error === null && (
         <p class="text-sm text-[var(--color-text-dim)]">Chargement…</p>
@@ -412,7 +393,7 @@ export function HistoryScreen() {
               <span class="block text-[var(--color-text-dim)]">Exercice</span>
               <select
                 value={filter}
-                onChange={(e) => setFilter(e.currentTarget.value)}
+                onChange={(e) => applyFilter(e.currentTarget.value)}
                 class="rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1"
               >
                 <option value="all">Tous les exercices</option>
@@ -423,74 +404,84 @@ export function HistoryScreen() {
                 ))}
               </select>
             </label>
-            <span class="text-[var(--color-text-dim)] pb-1">
-              {filteredTakes.length} prise{filteredTakes.length > 1 ? "s" : ""}
-            </span>
           </section>
 
-          {filter !== "all" && (
-            <section class="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 space-y-3">
-              <h2 class="font-bold">
-                Évolution · {exerciseTitle(filter)}
-              </h2>
-              {chartTakes.length === 0 ? (
-                <p class="text-sm text-[var(--color-text-dim)]">
-                  Aucune prise pour cet exercice.
-                </p>
-              ) : (
-                <ProgressChart takes={chartTakes} />
-              )}
-            </section>
+          {filter !== "all" && filteredTakes.length > 0 && (
+            <ProgressChart takes={filteredTakes} />
           )}
 
           <section class="overflow-x-auto">
-            <table class="w-full text-sm border-collapse">
-              <thead>
-                <tr class="text-left text-[var(--color-text-dim)]">
-                  <th class="pr-4 pb-2 font-normal">Date</th>
-                  <th class="pr-4 pb-2 font-normal">Exercice</th>
-                  <th class="pr-4 pb-2 font-normal text-right">Tempo</th>
-                  <th class="pr-4 pb-2 font-normal">Mode</th>
-                  <th class="pr-4 pb-2 font-normal text-right">Score</th>
-                  <th class="pr-4 pb-2 font-normal text-right">Biais</th>
-                  <th class="pr-4 pb-2 font-normal text-right">Régularité</th>
-                  <th class="pb-2 font-normal" />
-                </tr>
-              </thead>
-              <tbody>
-                {filteredTakes.map((take) => (
-                  <tr key={take.id} class="border-t border-[var(--color-border)]">
-                    <td class="pr-4 py-2 whitespace-nowrap tabular-nums">
-                      {formatDateFr(take.dateIso)}
-                    </td>
-                    <td class="pr-4 py-2">{exerciseTitle(take.exerciseId)}</td>
-                    <td class="pr-4 py-2 text-right tabular-nums">{take.bpm}</td>
-                    <td class="pr-4 py-2">{modeLabel(take.mode)}</td>
-                    <td class="pr-4 py-2 text-right tabular-nums">{take.score}</td>
-                    <td class="pr-4 py-2 text-right tabular-nums">
-                      {formatSignedMs(take.meanOffsetMs)}
-                    </td>
-                    <td class="pr-4 py-2 text-right tabular-nums">
-                      {formatMs(take.stdMs)}
-                    </td>
-                    <td class="py-2 text-right">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void onDelete(take)}
-                        class="px-2 py-1 rounded border border-[var(--color-border)] text-[var(--color-text-dim)] hover:text-[var(--color-red)] hover:border-[var(--color-red)] disabled:opacity-50"
+            <div class="min-w-[780px] text-sm">
+              <div class="flex items-center gap-4 pb-2 text-[var(--color-text-dim)]">
+                <div class={`${ROW_GRID} flex-1 px-2`}>
+                  <span>Date</span>
+                  <span>Exercice</span>
+                  <span class="text-right">Tempo</span>
+                  <span>Mode</span>
+                  <span class="text-right">Score</span>
+                  <span class="text-right">Biais</span>
+                  <span class="text-right">Régularité</span>
+                  <span />
+                </div>
+                <span class="w-16 shrink-0" />
+              </div>
+              <ul>
+                {visibleTakes.map((take) => (
+                  <li
+                    key={take.id}
+                    class="flex items-center gap-4 border-t border-[var(--color-border)]"
+                  >
+                    <a
+                      href={hrefTo("#/exercice", { id: take.exerciseId })}
+                      class={`${ROW_GRID} flex-1 rounded px-2 py-2 hover:bg-[var(--color-border)]`}
+                    >
+                      <span class="whitespace-nowrap tabular-nums">
+                        {formatDateFr(take.dateIso)}
+                      </span>
+                      <span class="truncate">{exerciseTitle(take.exerciseId)}</span>
+                      <span class="text-right tabular-nums">{take.bpm}</span>
+                      <span>{modeLabel(take.mode)}</span>
+                      <span class="text-right tabular-nums">{take.score}</span>
+                      <span class="text-right tabular-nums">
+                        {formatSignedMs(take.meanOffsetMs)}
+                      </span>
+                      <span class="text-right tabular-nums">{formatMs(take.stdMs)}</span>
+                      <span
+                        aria-hidden="true"
+                        class="text-right text-xl leading-none text-[var(--color-text-dim)]"
                       >
-                        Supprimer
-                      </button>
-                    </td>
-                  </tr>
+                        ›
+                      </span>
+                    </a>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        void onDelete(take);
+                      }}
+                      class="w-16 shrink-0 text-right text-xs text-[var(--color-text-dim)] hover:text-[var(--color-red)] disabled:opacity-50"
+                    >
+                      Supprimer
+                    </button>
+                  </li>
                 ))}
-              </tbody>
-            </table>
+              </ul>
+            </div>
             {filteredTakes.length === 0 && (
               <p class="text-sm text-[var(--color-text-dim)] mt-2">
                 Aucune prise pour cet exercice.
               </p>
+            )}
+            {filteredTakes.length > visibleCount && (
+              <button
+                type="button"
+                onClick={() => setVisibleCount((n) => n + PAGE_SIZE)}
+                class={`${SECONDARY_BUTTON} mt-3`}
+              >
+                Afficher plus
+              </button>
             )}
           </section>
         </>
