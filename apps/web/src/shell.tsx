@@ -1,6 +1,5 @@
 /** Navigation entre les écrans (routage par hash, sans dépendance). */
 import { useEffect, useState } from "preact/hooks";
-import { App } from "./app.tsx";
 import { CalibrationScreen } from "./components/calibration-screen.tsx";
 import { CoachScreen } from "./components/coach-screen.tsx";
 import { ExerciseScreen } from "./components/exercise-screen.tsx";
@@ -21,7 +20,6 @@ const ROUTES = [
   { hash: "#/metronome", label: "Métronome", view: MetronomePanel },
   { hash: "#/calibration", label: "Calibration", view: CalibrationScreen },
   { hash: "#/moniteur", label: "Moniteur MIDI", view: MidiMonitor },
-  { hash: "#/ancien", label: "Ancien (MIDI)", view: App },
 ] as const;
 
 const DEFAULT_HASH = "#/bibliotheque";
