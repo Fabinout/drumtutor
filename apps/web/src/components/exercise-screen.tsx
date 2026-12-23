@@ -9,6 +9,7 @@ import {
   TD4_PADS,
   computeStats,
   describeTiming,
+  findOffPad,
   exerciseTex,
   extractDrumNotes,
   feedbackModeFor,
@@ -29,6 +30,7 @@ import {
   type PlayedHit,
   type StickingStroke,
   type TakeStats,
+  type TimingDescription,
 } from "@laurent/core";
 import { ApiError, coachNext, getProgress, postTake } from "../api.ts";
 import { useCatalog } from "../exercises/use-catalog.ts";
@@ -49,12 +51,6 @@ const PHASE_LABELS: Record<FeedbackPhase, string> = {
   validation: "Validation",
 };
 
-const PHASE_COLORS: Record<FeedbackPhase, string> = {
-  discovery: "var(--color-blue)",
-  consolidation: "var(--color-yellow)",
-  validation: "var(--color-orange)",
-};
-
 /** Nombre d'écarts appariés utilisés pour la jauge de régularité en consolidation. */
 const REGULARITY_WINDOW = 8;
 /** Échelle maximale (ms) de la jauge de régularité. */
@@ -68,7 +64,7 @@ function errorMessage(e: unknown): string {
 function regularityColor(stdMs: number): string {
   if (stdMs <= 15) return "var(--color-green)";
   if (stdMs <= 30) return "var(--color-yellow)";
-  return "var(--color-orange)";
+  return "var(--color-red)";
 }
 
 function stdOf(values: number[]): number {
@@ -78,18 +74,19 @@ function stdOf(values: number[]): number {
   return Math.sqrt(variance);
 }
 
-function decisionColor(kind: Decision["kind"]): string {
-  switch (kind) {
-    case "repeat":
-      return "var(--color-text-dim)";
-    case "nextPhase":
-      return "var(--color-blue)";
+/** Couleur du bandeau de décision : vert pour une réussite, gris sinon. */
+function decisionColor(decision: Decision): string {
+  switch (decision.kind) {
+    case "mastered":
     case "tempoUp":
       return "var(--color-green)";
+    case "nextPhase":
+      return decision.phase === "discovery"
+        ? "var(--color-text-dim)"
+        : "var(--color-green)";
+    case "repeat":
     case "tempoDown":
-      return "var(--color-orange)";
-    case "mastered":
-      return "var(--color-green)";
+      return "var(--color-text-dim)";
   }
 }
 
@@ -150,7 +147,6 @@ interface Session {
 function deltaColor(deltaAbs: number): string {
   if (deltaAbs <= 15) return "var(--color-green)";
   if (deltaAbs <= 35) return "var(--color-yellow)";
-  if (deltaAbs <= 70) return "var(--color-orange)";
   return "var(--color-red)";
 }
 
@@ -160,9 +156,32 @@ function formatSignedMs(v: number | null): string {
   return `${rounded > 0 ? "+" : ""}${rounded} ms`;
 }
 
+/** Arrondi à une décimale sans jamais afficher « -0.0 ». */
+function formatOneDecimal(v: number): string {
+  const rounded = Math.round(v * 10) / 10;
+  return (rounded === 0 ? 0 : rounded).toFixed(1);
+}
+
 function formatMs(v: number | null): string {
   if (v === null) return "—";
-  return `${v.toFixed(1)} ms`;
+  return `${formatOneDecimal(v)} ms`;
+}
+
+/** Phrase de diagnostic du timing : décalage signé et biais, centré si nul. */
+function timingSentence(stats: TakeStats, timing: TimingDescription): string {
+  if (stats.meanOffsetMs === null) return "Décalage non mesuré";
+  const rounded = Math.round(stats.meanOffsetMs);
+  if (rounded === 0) return "Centré";
+  const abs = Math.abs(rounded);
+  const direction = rounded > 0 ? "En retard de" : "En avance de";
+  const overall = `${direction} ${abs} ms (${biasLabel(timing.bias)})`;
+  // Un pad qui se détache du groupe est l'information la plus utile : on le cite d'abord.
+  const off = findOffPad(stats);
+  if (!off) return overall;
+  const label = TD4_PADS.find((p) => p.id === off.pad)?.label ?? off.pad;
+  const offMs = Math.round(off.meanOffsetMs);
+  const offText = offMs > 0 ? `en retard de ${offMs} ms` : `en avance de ${-offMs} ms`;
+  return `${label} ${offText}. Ensemble : ${overall.charAt(0).toLowerCase()}${overall.slice(1)}`;
 }
 
 function biasLabel(bias: "pousse" | "traîne" | "centré"): string {
@@ -190,7 +209,6 @@ export function ExerciseScreen() {
   const [exerciseId, setExerciseId] = useState(initialExercise.id);
   const [bpm, setBpm] = useState(initialExercise.tempo.start);
   const [reps, setReps] = useState(4);
-  const [mode, setMode] = useState<FeedbackMode>("direct");
   const [phase, setPhase] = useState<Phase>("idle");
   const [live, setLive] = useState<LiveFeedback | null>(null);
   const [liveStdMs, setLiveStdMs] = useState<number | null>(null);
@@ -209,7 +227,6 @@ export function ExerciseScreen() {
   const [takeError, setTakeError] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [noHits, setNoHits] = useState(false);
-  const [sessionTakes, setSessionTakes] = useState(0);
   const [lastTakeId, setLastTakeId] = useState<number | null>(null);
   const [coachStep, setCoachStep] = useState<NextStep | null>(null);
   const [coachBusy, setCoachBusy] = useState(false);
@@ -332,7 +349,6 @@ export function ExerciseScreen() {
       return;
     }
     setNoHits(false);
-    setSessionTakes((n) => n + 1);
 
     // Serveur jugé injoignable au démarrage : rien n'est envoyé.
     if (session.serverErrorAtStart !== null) {
@@ -428,14 +444,14 @@ export function ExerciseScreen() {
     }
   };
 
-  const start = async (overrides?: { bpm?: number; mode?: FeedbackMode }) => {
+  const start = async (overrides?: { bpm?: number }) => {
     const api = apiRef.current;
     const score = api?.score;
     if (!api || !score) return;
     const takeBpm = overrides?.bpm ?? bpm;
-    const takeMode = overrides?.mode ?? mode;
+    // Le mode de retour vient toujours de la phase de progression.
+    const takeMode: FeedbackMode = feedbackModeFor(progress?.phase ?? "discovery");
     if (overrides?.bpm !== undefined) setBpm(overrides.bpm);
-    if (overrides?.mode !== undefined) setMode(overrides.mode);
     const kind: LiveFeedbackKind =
       takeMode === "blind"
         ? "blind"
@@ -603,8 +619,7 @@ export function ExerciseScreen() {
 
   const nextTake = () => {
     const nextBpm = progress?.currentBpm ?? bpm;
-    const nextMode: FeedbackMode = progress ? feedbackModeFor(progress.phase) : mode;
-    void start({ bpm: nextBpm, mode: nextMode });
+    void start({ bpm: nextBpm });
   };
 
   /** Demande un conseil au coach pour la dernière prise enregistrée. */
@@ -628,11 +643,10 @@ export function ExerciseScreen() {
       });
   };
 
-  /** Applique le tempo et/ou le mode suggérés par le coach. */
+  /** Applique le tempo suggéré par le coach. */
   const applyCoach = () => {
     if (coachStep === null) return;
     if (coachStep.bpm !== undefined) setBpm(coachStep.bpm);
-    if (coachStep.mode !== undefined) setMode(coachStep.mode);
   };
 
   // Création unique de l'API alphaTab (sans lecteur : le métronome joue le clic).
@@ -640,11 +654,19 @@ export function ExerciseScreen() {
     if (!host.current) return;
     const a = new alphaTab.AlphaTabApi(host.current, {
       core: { fontDirectory: "/font/" },
-      display: { staveProfile: "Score", scale: 1.2 },
-      // Le tempo réel s'affiche dans l'écran (il change avec la progression) : on masque
-      // l'indication de la partition, ainsi que la nuance, sans intérêt ici.
+      display: { staveProfile: "Score", scale: 1.8 },
+      // Le titre est déjà affiché par la page, le tempo réel par l'écran : on
+      // masque les titres et indications de la partition sans intérêt ici.
       notation: {
         elements: new Map([
+          [alphaTab.NotationElement.ScoreTitle, false],
+          [alphaTab.NotationElement.ScoreSubTitle, false],
+          [alphaTab.NotationElement.ScoreArtist, false],
+          [alphaTab.NotationElement.ScoreAlbum, false],
+          [alphaTab.NotationElement.ScoreWords, false],
+          [alphaTab.NotationElement.ScoreMusic, false],
+          [alphaTab.NotationElement.ScoreWordsAndMusic, false],
+          [alphaTab.NotationElement.ScoreCopyright, false],
           [alphaTab.NotationElement.EffectTempo, false],
           [alphaTab.NotationElement.EffectDynamics, false],
         ]),
@@ -672,7 +694,6 @@ export function ExerciseScreen() {
     setTakeError(null);
     setRecording(false);
     setNoHits(false);
-    setSessionTakes(0);
     setLastTakeId(null);
     setCoachStep(null);
     setCoachError(null);
@@ -695,14 +716,12 @@ export function ExerciseScreen() {
         if (cancelled) return;
         setProgress(p);
         setBpm(p.currentBpm);
-        setMode(feedbackModeFor(p.phase));
       })
       .catch((e: unknown) => {
         if (cancelled) return;
         setProgress(null);
         setServerError(errorMessage(e));
         setBpm(current.tempo.start);
-        setMode("direct");
       });
     return () => {
       cancelled = true;
@@ -732,14 +751,6 @@ export function ExerciseScreen() {
     };
   }, []);
 
-  const onExerciseChange = (id: string) => {
-    const next = byId.get(id);
-    if (!next) return;
-    setExerciseId(id);
-    setBpm(next.tempo.start);
-    history.replaceState(null, "", hrefTo("#/exercice", { id }));
-  };
-
   const timing = stats ? describeTiming(stats) : null;
   const padRows = stats
     ? TD4_PADS.filter((p) => stats.perPad[p.id] !== undefined).map((p) => ({
@@ -749,55 +760,73 @@ export function ExerciseScreen() {
     : [];
   const sixteenthRows = stats ? stats.perSixteenth.filter((s) => s.count > 0) : [];
 
-  const phaseLabel = progress
-    ? progress.mastered
-      ? "Maîtrisé"
-      : PHASE_LABELS[progress.phase]
-    : null;
-  const phaseColor = progress
-    ? progress.mastered
-      ? "var(--color-green)"
-      : PHASE_COLORS[progress.phase]
-    : null;
-  let phaseExplanation: string | null = null;
+  let statusText: string | null = null;
   if (progress) {
     if (progress.mastered) {
-      phaseExplanation = `Exercice maîtrisé (meilleur tempo : ${progress.bestBpm ?? progress.currentBpm} BPM). Tu peux continuer pour le plaisir ou monter au-delà.`;
-    } else if (progress.phase === "discovery") {
-      phaseExplanation = `Retour complet pendant le jeu. Objectif : ${exercise.pass.consecutive} prises ≥ ${exercise.pass.minScore} d'affilée.`;
-    } else if (progress.phase === "consolidation") {
-      phaseExplanation = `Retour simplifié : seule ta régularité s'affiche. Objectif : ${exercise.pass.consecutive} prises ≥ ${exercise.pass.minScore} d'affilée.`;
+      statusText = `Maîtrisé : meilleur tempo ${progress.bestBpm ?? progress.currentBpm} BPM`;
+    } else if (progress.phase === "validation") {
+      statusText = `${PHASE_LABELS.validation} : une prise à ${exercise.pass.minScore} ou plus valide le tempo`;
     } else {
-      phaseExplanation = `Prise à l'aveugle : aucun retour pendant le jeu. Une prise ≥ ${exercise.pass.minScore} valide le tempo.`;
+      statusText = `${PHASE_LABELS[progress.phase]} : ${exercise.pass.consecutive} prises à ${exercise.pass.minScore} ou plus d'affilée`;
     }
   }
-  const modeMismatch =
-    progress !== null && mode !== feedbackModeFor(progress.phase);
+  const afterTake = phase === "done";
 
   return (
     <div class="flex-1 min-h-0 overflow-auto">
-      <section class="p-4 space-y-4 border-b border-[var(--color-border)]">
-        <div class="flex flex-wrap items-end gap-4">
-          <label class="space-y-1">
-            <span class="block text-sm text-[var(--color-text-dim)]">Exercice</span>
-            <select
-              value={exerciseId}
-              disabled={running}
-              onChange={(e) => onExerciseChange(e.currentTarget.value)}
-              class="rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-sm disabled:opacity-50"
-            >
-              {catalog.map((e) => (
-                <option key={e.id} value={e.id}>
-                  Niveau {e.level} · {e.title}
-                </option>
-              ))}
-            </select>
-          </label>
+      <section class="px-4 py-3 space-y-2 border-b border-[var(--color-border)]">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h1 class="text-xl font-bold" title={exercise.focus}>
+            {exercise.title}
+          </h1>
+          <a
+            href="#/bibliotheque"
+            class="text-xs text-[var(--color-text-dim)] underline whitespace-nowrap"
+          >
+            Changer d'exercice
+          </a>
+        </div>
 
-          <label class="space-y-1">
-            <span class="block text-sm text-[var(--color-text-dim)]">
-              Tempo : {bpm} BPM
+        <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 min-h-5 text-sm">
+          {statusText !== null && (
+            <span class="tabular-nums">
+              {statusText}
             </span>
+          )}
+          {progress && (
+            <a
+              href="#/historique"
+              class="text-xs text-[var(--color-text-dim)] underline whitespace-nowrap"
+            >
+              Historique
+            </a>
+          )}
+        </div>
+
+        {!calibration && (
+          <p class="text-xs text-[var(--color-text-dim)]">
+            Pas encore calibré{" "}
+            <a href="#/reglages?onglet=calibration" class="underline">
+              Calibrer
+            </a>
+          </p>
+        )}
+
+        {midiError && (
+          <p class="text-xs text-[var(--color-text-dim)]">{midiError}</p>
+        )}
+
+        {serverError !== null && (
+          <p class="text-sm text-[var(--color-red)]">{serverError}</p>
+        )}
+
+        {error && <p class="text-sm text-[var(--color-red)]">{error}</p>}
+      </section>
+
+      <section class="px-4 py-2 border-b border-[var(--color-border)]">
+        <div class="flex flex-wrap items-center gap-6">
+          <label class="flex items-center gap-2 text-sm">
+            <span class="text-[var(--color-text-dim)]">Tempo</span>
             <input
               type="range"
               min={40}
@@ -808,15 +837,19 @@ export function ExerciseScreen() {
               onInput={(e) => setBpm(Number(e.currentTarget.value))}
               class="w-48 disabled:opacity-50"
             />
+            <span class="font-bold tabular-nums w-20">{bpm} BPM</span>
+            <span class="text-xs text-[var(--color-text-dim)] tabular-nums">
+              cible {exercise.tempo.target}
+            </span>
           </label>
 
-          <label class="space-y-1">
-            <span class="block text-sm text-[var(--color-text-dim)]">Répétitions</span>
+          <label class="flex items-center gap-2 text-sm">
+            <span class="text-[var(--color-text-dim)]">Répétitions</span>
             <select
               value={reps}
               disabled={running}
               onChange={(e) => setReps(Number(e.currentTarget.value))}
-              class="rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-sm disabled:opacity-50"
+              class="rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-sm tabular-nums disabled:opacity-50"
             >
               {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
                 <option key={n} value={n}>
@@ -826,112 +859,23 @@ export function ExerciseScreen() {
             </select>
           </label>
 
-          <div class="space-y-1">
-            <span class="block text-sm text-[var(--color-text-dim)]">Mode de retour</span>
-            <div class="flex gap-1">
-              {(
-                [
-                  ["direct", "Direct"],
-                  ["blind", "À l'aveugle"],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  disabled={running}
-                  onClick={() => setMode(value)}
-                  class={`px-3 py-1 rounded text-sm border ${mode === value ? "bg-[var(--color-accent)] text-black border-[var(--color-accent)] font-bold" : "border-[var(--color-border)] text-[var(--color-text-dim)]"} disabled:opacity-50`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
           <button
             type="button"
-            onClick={() => (running ? stop() : void start())}
-            class={`px-5 py-2 rounded font-bold ${running ? "bg-[var(--color-red)] text-white" : "bg-[var(--color-accent)] text-black"}`}
+            disabled={afterTake && recording}
+            onClick={() => {
+              if (running) stop();
+              else if (afterTake) nextTake();
+              else void start();
+            }}
+            class={`px-5 py-2 rounded font-bold border disabled:opacity-50 ${
+              running
+                ? "border-[var(--color-border)] text-[var(--color-text)]"
+                : "border-[var(--color-accent)] bg-[var(--color-accent)] text-black"
+            }`}
           >
-            {running ? "Arrêter" : "Démarrer"}
+            {running ? "Arrêter" : afterTake ? "Prise suivante" : "Démarrer"}
           </button>
         </div>
-
-        <div class="space-y-1">
-          <h2 class="font-bold">
-            <span class="text-[var(--color-text-dim)] text-sm mr-2">
-              Niveau {exercise.level}
-            </span>
-            {exercise.title}
-          </h2>
-          <p class="text-sm text-[var(--color-text-dim)]">{exercise.focus}</p>
-          {progress && phaseLabel !== null && phaseColor !== null && (
-            <div class="space-y-1 pt-1">
-              <div class="flex flex-wrap items-center gap-2">
-                <span
-                  class="rounded border px-2 py-0.5 text-xs font-bold whitespace-nowrap"
-                  style={{
-                    color: phaseColor,
-                    borderColor: phaseColor,
-                    backgroundColor: `color-mix(in srgb, ${phaseColor} 15%, transparent)`,
-                  }}
-                >
-                  {phaseLabel}
-                </span>
-                {phaseExplanation !== null && (
-                  <span class="text-sm">{phaseExplanation}</span>
-                )}
-              </div>
-              <p class="text-xs text-[var(--color-text-dim)]">
-                Tempo de travail : {progress.currentBpm} BPM · meilleur validé :{" "}
-                {progress.bestBpm === null ? "—" : `${progress.bestBpm} BPM`} · cible :{" "}
-                {exercise.tempo.target} BPM · Prises : {progress.takes}
-              </p>
-              {modeMismatch && (
-                <p class="text-xs text-[var(--color-orange)]">
-                  Ce mode ne compte pas pour la progression (phase : {phaseLabel}).
-                </p>
-              )}
-            </div>
-          )}
-          {serverError !== null && (
-            <p class="rounded border border-[var(--color-orange)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-orange)]">
-              {serverError}
-            </p>
-          )}
-          <p class="text-xs">
-            <a href="#/historique" class="underline text-[var(--color-text-dim)]">
-              Voir l'historique de cet exercice
-            </a>
-          </p>
-        </div>
-
-        <p class="text-xs">
-          {calibration ? (
-            <span class="text-[var(--color-text-dim)]">
-              Calibration utilisée : {Math.round(calibration.offsetMs)} ms ·{" "}
-              <a href="#/calibration" class="underline">
-                modifier
-              </a>
-            </span>
-          ) : (
-            <span class="text-[var(--color-orange)]">
-              Calibration : non calibré, 0 ms ·{" "}
-              <a href="#/calibration" class="underline">
-                calibrer
-              </a>
-            </span>
-          )}
-        </p>
-
-        {midiError && (
-          <p class="text-xs text-[var(--color-orange)]">
-            MIDI indisponible ({midiError}) : les raccourcis clavier (Espace/J = caisse claire, F =
-            grosse caisse, K/L = charleston, C = crash, R = ride) permettent de jouer.
-          </p>
-        )}
-
-        {error && <p class="text-sm text-[var(--color-red)]">{error}</p>}
       </section>
 
       {stickingStrokes !== null && (
@@ -945,7 +889,7 @@ export function ExerciseScreen() {
                 } ${stroke.accent ? "font-bold" : ""}`}
                 style={{
                   color:
-                    stroke.hand === "G" ? "var(--color-blue)" : "var(--color-orange)",
+                    stroke.hand === "G" ? "var(--color-blue)" : "var(--color-text)",
                 }}
               >
                 {stroke.accent ? ">" : ""}
@@ -964,8 +908,10 @@ export function ExerciseScreen() {
         <div ref={host} />
       </section>
 
-      {running && (
-        <section class="p-4 space-y-4 border-t border-[var(--color-border)] bg-[var(--color-surface)]">
+      {/* Zone des résultats : hauteur minimale réservée pour éviter tout décalage. */}
+      <section class="p-4 min-h-44 space-y-4 border-t border-[var(--color-border)] bg-[var(--color-surface)]">
+        {running && (
+          <>
           {feedbackKind === "blind" ? (
             <div class="space-y-1">
               <p class="text-lg font-bold">Prise en cours…</p>
@@ -989,7 +935,7 @@ export function ExerciseScreen() {
                         : regularityColor(liveStdMs),
                   }}
                 >
-                  {liveStdMs === null ? "—" : `${liveStdMs.toFixed(1)} ms`}
+                  {liveStdMs === null ? "—" : formatMs(liveStdMs)}
                 </span>
               </div>
               <div class="relative h-8 rounded border border-[var(--color-border)] bg-[var(--color-bg)]">
@@ -1050,87 +996,52 @@ export function ExerciseScreen() {
               </div>
             </div>
           )}
-        </section>
-      )}
+          </>
+        )}
 
-      {phase === "done" && result && stats && timing && (
-        <section class="p-4 space-y-6 border-t border-[var(--color-border)] bg-[var(--color-surface)]">
-          {noHits ? (
-            <p class="text-sm text-[var(--color-orange)]">
-              Aucun coup détecté : vérifie le Moniteur MIDI.
+        {phase === "done" && result && stats && timing && (
+          noHits ? (
+            <p class="text-sm text-[var(--color-text-dim)]">
+              Aucun coup détecté : vérifie le Test de la batterie.
             </p>
           ) : (
-            <>
+            <div class="space-y-4">
               <div class="space-y-2">
                 {decision !== null && (
-                  <div
-                    class="rounded border px-4 py-3 flex flex-wrap items-center justify-between gap-3"
-                    style={{
-                      borderColor: decisionColor(decision.kind),
-                      backgroundColor: `color-mix(in srgb, ${decisionColor(decision.kind)} 15%, transparent)`,
-                    }}
-                  >
-                    <div class="text-sm">
-                      {decision.kind === "mastered" && (
-                        <span
-                          class="font-bold"
-                          style={{ color: decisionColor(decision.kind) }}
-                        >
-                          Bravo !{" "}
-                        </span>
-                      )}
-                      <span
-                        style={{
-                          color:
-                            decision.kind === "repeat"
-                              ? "var(--color-text)"
-                              : decisionColor(decision.kind),
-                        }}
-                      >
-                        {decision.reason.charAt(0).toUpperCase() + decision.reason.slice(1)}
-                      </span>
-                    </div>
-                    <div class="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={lastTakeId === null || recording || coachBusy}
-                        onClick={askCoach}
-                        class="px-4 py-1.5 rounded border border-[var(--color-border)] text-sm disabled:opacity-50"
-                      >
-                        {coachBusy ? "Le coach réfléchit…" : "Conseil du coach"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={nextTake}
-                        class="px-4 py-1.5 rounded bg-[var(--color-accent)] text-black text-sm font-bold"
-                      >
-                        Prise suivante
-                      </button>
-                    </div>
+                  <div class="flex flex-wrap items-center justify-between gap-3">
+                    <p class="text-sm" style={{ color: decisionColor(decision) }}>
+                      {decision.kind === "mastered" ? "Bravo ! " : ""}
+                      {decision.reason.charAt(0).toUpperCase() + decision.reason.slice(1)}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={lastTakeId === null || recording || coachBusy}
+                      onClick={askCoach}
+                      class="px-4 py-1.5 rounded border border-[var(--color-border)] text-sm disabled:opacity-50"
+                    >
+                      {coachBusy ? "Le coach réfléchit…" : "Conseil du coach"}
+                    </button>
                   </div>
                 )}
                 {coachError !== null && (
-                  <p class="rounded border border-[var(--color-orange)] px-4 py-3 text-sm text-[var(--color-orange)]">
-                    {coachError}
-                  </p>
+                  <p class="text-sm text-[var(--color-red)]">{coachError}</p>
                 )}
                 {coachStep !== null && (
                   <div class="rounded border border-[var(--color-border)] px-4 py-3 text-sm space-y-2">
                     <p>{coachStep.message}</p>
-                    {coachStep.action === "continue" &&
-                      (coachStep.bpm !== undefined || coachStep.mode !== undefined) && (
-                        <button
-                          type="button"
-                          onClick={applyCoach}
-                          class="px-3 py-1 rounded bg-[var(--color-accent)] text-black text-xs font-bold"
-                        >
-                          Appliquer
-                        </button>
-                      )}
+                    {coachStep.action === "continue" && coachStep.bpm !== undefined && (
+                      <button
+                        type="button"
+                        onClick={applyCoach}
+                        class="px-3 py-1 rounded border border-[var(--color-border)] text-xs"
+                      >
+                        Appliquer
+                      </button>
+                    )}
                     {coachStep.action === "switch" && coachStep.exerciseId !== undefined && (
                       <a
                         href={hrefTo("#/exercice", { id: coachStep.exerciseId })}
-                        class="block underline text-[var(--color-accent)]"
+                        class="block underline"
                       >
                         Passer à :{" "}
                         {byId.get(coachStep.exerciseId)?.title ?? coachStep.exerciseId}
@@ -1157,155 +1068,164 @@ export function ExerciseScreen() {
                   </p>
                 )}
                 {takeError !== null && (
-                  <p class="rounded border border-[var(--color-orange)] px-4 py-3 text-sm text-[var(--color-orange)]">
+                  <p class="text-sm text-[var(--color-red)]">
                     Prise non enregistrée : {takeError}
                   </p>
                 )}
-                <p class="text-xs text-[var(--color-text-dim)]">
-                  Prises de la séance : {sessionTakes}
+              </div>
+
+              <div class="flex flex-wrap items-center gap-x-8 gap-y-2">
+                <div class="text-5xl font-bold tabular-nums">
+                  {stats.score}
+                  <span class="text-xl text-[var(--color-text-dim)]"> / 100</span>
+                </div>
+                <p class="text-sm">
+                  {timingSentence(stats, timing)}. Régularité :{" "}
+                  <span class="tabular-nums">{formatMs(stats.stdMs)}</span>.
                 </p>
               </div>
 
-              <div class="flex flex-wrap items-end gap-8">
-            <div>
-              <div class="text-[var(--color-text-dim)] text-sm">Score</div>
-              <div class="text-5xl font-bold">
-                {stats.score}
-                <span class="text-xl text-[var(--color-text-dim)]"> / 100</span>
-              </div>
-            </div>
-            <div>
-              <div class="text-[var(--color-text-dim)] text-sm">Notes réussies</div>
-              <div class="text-2xl font-bold">
-                {stats.hit} / {stats.total}
-              </div>
-            </div>
-            <div>
-              <div class="text-[var(--color-text-dim)] text-sm">Détail</div>
-              <div class="text-sm">
-                <span style={{ color: "#22c55e" }}>{stats.perfect} parfaites</span> ·{" "}
-                <span style={{ color: "#eab308" }}>{stats.good} bonnes</span> ·{" "}
-                <span style={{ color: "#f97316" }}>{stats.ok} limites</span> ·{" "}
-                <span style={{ color: "#ef4444" }}>{stats.miss} ratées</span>
-              </div>
-              <div class="text-sm text-[var(--color-text-dim)]">
-                {stats.extras} coup{stats.extras > 1 ? "s" : ""} en trop
-              </div>
-              {stats.articulationErrors > 0 && (
-                <div class="text-sm" style={{ color: "#f97316" }}>
-                  {stats.articulationErrors} erreur{stats.articulationErrors > 1 ? "s" : ""} d'articulation
-                  (charleston ouverte/fermée, cercle, cloche)
+              <details class="text-sm">
+                <summary class="cursor-pointer text-[var(--color-text-dim)]">Détail</summary>
+                <div class="pt-3 space-y-4">
+                  <div class="flex flex-wrap gap-x-4 gap-y-1">
+                    {stats.hit > 0 && (
+                      <span class="tabular-nums">
+                        {stats.hit} / {stats.total} notes réussies
+                      </span>
+                    )}
+                    {stats.perfect > 0 && (
+                      <span style={{ color: "#22c55e" }} class="tabular-nums">
+                        {stats.perfect} parfaites
+                      </span>
+                    )}
+                    {stats.good > 0 && (
+                      <span style={{ color: "#eab308" }} class="tabular-nums">
+                        {stats.good} bonnes
+                      </span>
+                    )}
+                    {stats.ok > 0 && (
+                      <span style={{ color: "#f97316" }} class="tabular-nums">
+                        {stats.ok} limites
+                      </span>
+                    )}
+                    {stats.miss > 0 && (
+                      <span style={{ color: "#ef4444" }} class="tabular-nums">
+                        {stats.miss} ratées
+                      </span>
+                    )}
+                    {stats.extras > 0 && (
+                      <span class="tabular-nums">
+                        {stats.extras} coup{stats.extras > 1 ? "s" : ""} en trop
+                      </span>
+                    )}
+                    {stats.articulationErrors > 0 && (
+                      <span class="text-[var(--color-text-dim)] tabular-nums">
+                        {stats.articulationErrors} erreur
+                        {stats.articulationErrors > 1 ? "s" : ""} d'articulation
+                      </span>
+                    )}
+                  </div>
+
+                  <div class="flex flex-wrap gap-x-6 gap-y-1">
+                    <span>
+                      <span class="text-[var(--color-text-dim)]">Dérive</span>{" "}
+                      <span class="font-bold tabular-nums">
+                        {stats.driftMsPerBar === null
+                          ? "—"
+                          : `${stats.driftMsPerBar > 0 ? "+" : ""}${formatOneDecimal(stats.driftMsPerBar)} ms/mesure`}
+                      </span>{" "}
+                      <span class="text-[var(--color-text-dim)]">
+                        ({driftLabel(timing.drift)})
+                      </span>
+                    </span>
+                  </div>
+
+                  {padRows.length > 0 && (
+                    <div class="space-y-2">
+                      <h3 class="font-bold">Par pad</h3>
+                      <div class="overflow-x-auto">
+                        <table class="text-sm border-collapse">
+                          <thead>
+                            <tr class="text-left text-[var(--color-text-dim)]">
+                              <th class="pr-6 pb-1 font-normal">Pad</th>
+                              <th class="pr-6 pb-1 font-normal">Réussite</th>
+                              <th class="pr-6 pb-1 font-normal">Biais</th>
+                              <th class="pr-6 pb-1 font-normal">Régularité</th>
+                              <th class="pr-6 pb-1 font-normal">Vélocité moy.</th>
+                              <th class="pr-6 pb-1 font-normal">CV vélocité</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {padRows.map(({ pad, s }) => (
+                              <tr key={pad.id} class="border-t border-[var(--color-border)]">
+                                <td class="pr-6 py-1">{pad.label}</td>
+                                <td class="pr-6 py-1 tabular-nums">
+                                  {s.hit} / {s.total}
+                                  {s.total > 0 && (
+                                    <span class="text-[var(--color-text-dim)]">
+                                      {" "}
+                                      ({Math.round((s.hit / s.total) * 100)} %)
+                                    </span>
+                                  )}
+                                </td>
+                                <td class="pr-6 py-1 tabular-nums">
+                                  {formatSignedMs(s.meanOffsetMs)}
+                                </td>
+                                <td class="pr-6 py-1 tabular-nums">{formatMs(s.stdMs)}</td>
+                                <td class="pr-6 py-1 tabular-nums">
+                                  {s.meanVelocity === null ? "—" : Math.round(s.meanVelocity)}
+                                </td>
+                                <td class="pr-6 py-1 tabular-nums">
+                                  {s.velocityCv === null
+                                    ? "—"
+                                    : `${Math.round(s.velocityCv * 100)} %`}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {sixteenthRows.length > 0 && (
+                    <div class="space-y-2">
+                      <h3 class="font-bold">Par position dans le temps</h3>
+                      <div class="overflow-x-auto">
+                        <table class="text-sm border-collapse">
+                          <thead>
+                            <tr class="text-left text-[var(--color-text-dim)]">
+                              <th class="pr-6 pb-1 font-normal">Position</th>
+                              <th class="pr-6 pb-1 font-normal">Coups</th>
+                              <th class="pr-6 pb-1 font-normal">Biais</th>
+                              <th class="pr-6 pb-1 font-normal">Régularité</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {sixteenthRows.map((s) => (
+                              <tr key={s.sixteenth} class="border-t border-[var(--color-border)]">
+                                <td class="pr-6 py-1 font-bold">
+                                  {SIXTEENTH_LABELS[s.sixteenth] ?? s.sixteenth}
+                                </td>
+                                <td class="pr-6 py-1 tabular-nums">{s.count}</td>
+                                <td class="pr-6 py-1 tabular-nums">
+                                  {formatSignedMs(s.meanOffsetMs)}
+                                </td>
+                                <td class="pr-6 py-1 tabular-nums">{formatMs(s.stdMs)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
+              </details>
             </div>
-          </div>
-
-          <div class="grid gap-4 sm:grid-cols-3 text-sm">
-            <div>
-              <div class="text-[var(--color-text-dim)]">Biais moyen</div>
-              <div class="text-xl font-bold">
-                {formatSignedMs(stats.meanOffsetMs)}{" "}
-                <span class="text-base text-[var(--color-text-dim)]">
-                  ({biasLabel(timing.bias)})
-                </span>
-              </div>
-            </div>
-            <div>
-              <div class="text-[var(--color-text-dim)]">Régularité</div>
-              <div class="text-xl font-bold">{formatMs(stats.stdMs)}</div>
-            </div>
-            <div>
-              <div class="text-[var(--color-text-dim)]">Dérive</div>
-              <div class="text-xl font-bold">
-                {stats.driftMsPerBar === null
-                  ? "—"
-                  : `${stats.driftMsPerBar > 0 ? "+" : ""}${stats.driftMsPerBar.toFixed(1)} ms/mesure`}{" "}
-                <span class="text-base text-[var(--color-text-dim)]">
-                  ({driftLabel(timing.drift)})
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {padRows.length > 0 && (
-            <div class="space-y-2">
-              <h3 class="font-bold">Par pad</h3>
-              <div class="overflow-x-auto">
-                <table class="text-sm border-collapse">
-                  <thead>
-                    <tr class="text-left text-[var(--color-text-dim)]">
-                      <th class="pr-6 pb-1 font-normal">Pad</th>
-                      <th class="pr-6 pb-1 font-normal">Réussite</th>
-                      <th class="pr-6 pb-1 font-normal">Biais</th>
-                      <th class="pr-6 pb-1 font-normal">Régularité</th>
-                      <th class="pr-6 pb-1 font-normal">Vélocité moy.</th>
-                      <th class="pr-6 pb-1 font-normal">CV vélocité</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {padRows.map(({ pad, s }) => (
-                      <tr key={pad.id} class="border-t border-[var(--color-border)]">
-                        <td class="pr-6 py-1">{pad.label}</td>
-                        <td class="pr-6 py-1 tabular-nums">
-                          {s.hit} / {s.total}
-                          {s.total > 0 && (
-                            <span class="text-[var(--color-text-dim)]">
-                              {" "}
-                              ({Math.round((s.hit / s.total) * 100)} %)
-                            </span>
-                          )}
-                        </td>
-                        <td class="pr-6 py-1 tabular-nums">{formatSignedMs(s.meanOffsetMs)}</td>
-                        <td class="pr-6 py-1 tabular-nums">{formatMs(s.stdMs)}</td>
-                        <td class="pr-6 py-1 tabular-nums">
-                          {s.meanVelocity === null ? "—" : Math.round(s.meanVelocity)}
-                        </td>
-                        <td class="pr-6 py-1 tabular-nums">
-                          {s.velocityCv === null
-                            ? "—"
-                            : `${Math.round(s.velocityCv * 100)} %`}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {sixteenthRows.length > 0 && (
-            <div class="space-y-2">
-              <h3 class="font-bold">Par position dans le temps</h3>
-              <div class="overflow-x-auto">
-                <table class="text-sm border-collapse">
-                  <thead>
-                    <tr class="text-left text-[var(--color-text-dim)]">
-                      <th class="pr-6 pb-1 font-normal">Position</th>
-                      <th class="pr-6 pb-1 font-normal">Coups</th>
-                      <th class="pr-6 pb-1 font-normal">Biais</th>
-                      <th class="pr-6 pb-1 font-normal">Régularité</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sixteenthRows.map((s) => (
-                      <tr key={s.sixteenth} class="border-t border-[var(--color-border)]">
-                        <td class="pr-6 py-1 font-bold">
-                          {SIXTEENTH_LABELS[s.sixteenth] ?? s.sixteenth}
-                        </td>
-                        <td class="pr-6 py-1 tabular-nums">{s.count}</td>
-                        <td class="pr-6 py-1 tabular-nums">{formatSignedMs(s.meanOffsetMs)}</td>
-                        <td class="pr-6 py-1 tabular-nums">{formatMs(s.stdMs)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-            </>
-          )}
-        </section>
-      )}
+          )
+        )}
+      </section>
     </div>
   );
 }

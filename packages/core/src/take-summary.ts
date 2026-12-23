@@ -2,7 +2,8 @@
  * Synthèse d'une prise : agrégation par note de la partition (toutes
  * répétitions confondues) et qualification du timing global.
  */
-import type { MatchResult, NoteStatus, TakeStats } from "./scoring.ts";
+import type { PadId } from "./kit.ts";
+import type { MatchResult, NoteStatus, PadStats, TakeStats } from "./scoring.ts";
 
 /** Ordre de gravité des statuts : plus le rang est élevé, plus c'est grave. */
 const STATUS_RANK: Record<NoteStatus, number> = {
@@ -54,4 +55,37 @@ export function describeTiming(stats: TakeStats): TimingDescription {
   }
 
   return { bias, drift };
+}
+
+export interface OffPad {
+  pad: PadId;
+  meanOffsetMs: number;
+}
+
+/**
+ * Pad qui s'écarte nettement du reste du groupe (ex. caisse claire qui traîne
+ * alors que grosse caisse et charleston sont en place), ou null.
+ * Conditions : au moins `minHits` coups réussis sur ce pad, |décalage| ≥ 12 ms
+ * et au moins 8 ms d'écart avec la moyenne des autres pads.
+ */
+export function findOffPad(stats: TakeStats, minHits = 4): OffPad | null {
+  const pads = (Object.entries(stats.perPad) as [PadId, PadStats | undefined][])
+    .filter((entry): entry is [PadId, PadStats & { meanOffsetMs: number }] => {
+      const s = entry[1];
+      return s !== undefined && s.meanOffsetMs !== null && s.hit >= minHits;
+    });
+  if (pads.length < 2) return null;
+  let best: OffPad | null = null;
+  let bestGap = 0;
+  for (const [pad, s] of pads) {
+    const others = pads.filter(([p]) => p !== pad);
+    const othersHits = others.reduce((n, [, o]) => n + o.hit, 0);
+    const othersMean = others.reduce((sum, [, o]) => sum + o.meanOffsetMs * o.hit, 0) / othersHits;
+    const gap = Math.abs(s.meanOffsetMs - othersMean);
+    if (Math.abs(s.meanOffsetMs) >= 12 && gap >= 8 && gap > bestGap) {
+      best = { pad, meanOffsetMs: s.meanOffsetMs };
+      bestGap = gap;
+    }
+  }
+  return best;
 }

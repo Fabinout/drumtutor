@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ExpectedNote } from "./exercise-notes.ts";
-import type { MatchResult, NoteStatus, TakeStats } from "./scoring.ts";
-import { describeTiming, worstStatusByScoreNote } from "./take-summary.ts";
+import type { MatchResult, NoteStatus, PadStats, TakeStats } from "./scoring.ts";
+import { describeTiming, findOffPad, worstStatusByScoreNote } from "./take-summary.ts";
 
 function scoreNote(id: string): ExpectedNote {
   return {
@@ -91,5 +91,36 @@ describe("describeTiming", () => {
   it("renvoie centré et null quand les statistiques sont absentes", () => {
     const d = describeTiming(statsWith({ meanOffsetMs: null, driftMsPerBar: null }));
     expect(d).toEqual({ bias: "centré", drift: null });
+  });
+});
+
+describe("findOffPad", () => {
+  const pad = (hit: number, meanOffsetMs: number | null): PadStats => ({
+    total: hit,
+    hit,
+    meanOffsetMs,
+    stdMs: 5,
+    meanVelocity: 100,
+    velocityCv: 0.1,
+  });
+
+  it("repère la caisse claire qui traîne quand le reste est en place", () => {
+    const stats = statsWith({
+      perPad: { kick: pad(8, 3), snare: pad(8, 25), hihat: pad(32, 4) },
+    });
+    expect(findOffPad(stats)).toEqual({ pad: "snare", meanOffsetMs: 25 });
+  });
+
+  it("ne signale rien si tout le groupe est décalé ensemble", () => {
+    const stats = statsWith({
+      perPad: { kick: pad(8, 20), snare: pad(8, 24), hihat: pad(32, 22) },
+    });
+    expect(findOffPad(stats)).toBeNull();
+  });
+
+  it("ignore les pads avec trop peu de coups ou un seul pad", () => {
+    expect(findOffPad(statsWith({ perPad: { kick: pad(8, 2), crash: pad(1, 40) } }))).toBeNull();
+    expect(findOffPad(statsWith({ perPad: { snare: pad(8, 30) } }))).toBeNull();
+    expect(findOffPad(statsWith({ perPad: { kick: pad(8, 2), snare: pad(8, null) } }))).toBeNull();
   });
 });
