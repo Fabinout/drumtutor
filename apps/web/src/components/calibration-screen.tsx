@@ -71,22 +71,17 @@ function verdict(jitterMs: number): { label: string; color: string } {
   return { label: "Irrégulier, recommence", color: "var(--color-orange)" };
 }
 
-function formatDate(dateIso: string): string {
-  try {
-    const d = new Date(dateIso);
-    if (Number.isNaN(d.getTime())) return dateIso;
-    return d.toLocaleString("fr-FR");
-  } catch {
-    return dateIso;
-  }
-}
-
 function formatSignedMs(v: number): string {
   const rounded = Math.round(v);
   return `${rounded > 0 ? "+" : ""}${rounded} ms`;
 }
 
-export function CalibrationScreen() {
+interface CalibrationScreenProps {
+  /** Affiché dans un onglet de Réglages : pas de titre de page ni de conteneur. */
+  embedded?: boolean;
+}
+
+export function CalibrationScreen({ embedded = false }: CalibrationScreenProps) {
   const [bpm, setBpm] = useState(100);
   const [phase, setPhase] = useState<Phase>("idle");
   const [hitCount, setHitCount] = useState(0);
@@ -272,17 +267,20 @@ export function CalibrationScreen() {
   };
 
   const measuring = phase === "measuring";
+  const retryMidi = () => {
+    setMidiError(null);
+    void midiHub.init().then(() => setMidiError(midiHub.error));
+  };
 
   return (
-    <div class="flex-1 overflow-auto p-6 space-y-6">
+    <div class={embedded ? "space-y-6" : "flex-1 overflow-auto p-6 space-y-6"}>
       <header class="space-y-1">
-        <h1 class="text-xl font-bold">Calibration</h1>
-        <p class="text-sm text-[var(--color-text-dim)]">
-          Joue la caisse claire exactement sur chaque clic que tu entends dans le casque.
-        </p>
-        <p class="text-xs text-[var(--color-text-dim)]">
-          Sans batterie : la barre Espace compte aussi comme un coup. Une mesure de décompte (4/4)
-          puis 8 mesures de noires (32 clics).
+        {!embedded && <h1 class="text-xl font-bold">Calibration</h1>}
+        <p
+          class="text-sm text-[var(--color-text-dim)]"
+          title="Sans batterie : la barre Espace compte aussi comme un coup. Une mesure de décompte (4/4) puis 8 mesures de noires (32 clics)."
+        >
+          Joue la caisse claire sur chaque clic.
         </p>
       </header>
 
@@ -293,7 +291,7 @@ export function CalibrationScreen() {
             value={bpm}
             disabled={measuring}
             onChange={(e) => setBpm(Number(e.currentTarget.value))}
-            class="rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-sm disabled:opacity-50"
+            class="rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-sm tabular-nums disabled:opacity-50"
           >
             <option value={80}>80 BPM</option>
             <option value={100}>100 BPM</option>
@@ -310,7 +308,7 @@ export function CalibrationScreen() {
         </button>
 
         {measuring && (
-          <div class="flex flex-wrap gap-6 text-sm">
+          <div class="flex flex-wrap gap-6 text-sm tabular-nums">
             <span>
               Coups : <span class="font-bold">{hitCount}</span>
             </span>
@@ -328,8 +326,11 @@ export function CalibrationScreen() {
       </section>
 
       {midiError && (
-        <p class="text-sm text-[var(--color-orange)]">
-          MIDI indisponible ({midiError}) : utilise la barre Espace.
+        <p class="text-sm text-[var(--color-text-dim)]">
+          {midiError}{" "}
+          <button type="button" onClick={retryMidi} class="underline hover:text-white">
+            Réessayer
+          </button>
         </p>
       )}
 
@@ -338,7 +339,7 @@ export function CalibrationScreen() {
       {phase === "done" && result && (
         <section class="space-y-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
           <h2 class="font-bold">Résultat</h2>
-          <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 text-sm">
+          <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 text-sm tabular-nums">
             <div>
               <div class="text-[var(--color-text-dim)]">Latence</div>
               <div class="text-2xl font-bold">{Math.round(result.offsetMs)} ms</div>
@@ -378,19 +379,12 @@ export function CalibrationScreen() {
         </section>
       )}
 
-      <section class="space-y-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-sm">
-        <h2 class="font-bold">Calibration enregistrée</h2>
-        {saved ? (
-          <p>
-            Latence <span class="font-bold">{Math.round(saved.offsetMs)} ms</span> · régularité{" "}
-            <span class="font-bold">{saved.jitterMs.toFixed(1)} ms</span> · {saved.used} coups ·{" "}
-            {saved.bpm} BPM ·{" "}
-            <span class="text-[var(--color-text-dim)]">{formatDate(saved.dateIso)}</span>
-          </p>
-        ) : (
-          <p class="text-[var(--color-text-dim)]">Aucune calibration enregistrée.</p>
-        )}
-      </section>
+      {saved && (
+        <p class="text-sm text-[var(--color-text-dim)] tabular-nums">
+          Décalage actuel :{" "}
+          <span class="font-bold text-[var(--color-text)]">{Math.round(saved.offsetMs)} ms</span>
+        </p>
+      )}
     </div>
   );
 }

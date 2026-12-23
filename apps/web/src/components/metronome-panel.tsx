@@ -27,9 +27,14 @@ function clamp(n: number, min: number, max: number): number {
 }
 
 const inputClass =
-  "rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-sm disabled:opacity-50";
+  "rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-sm tabular-nums disabled:opacity-50";
 
-export function MetronomePanel() {
+interface MetronomePanelProps {
+  /** Affiché dans un onglet de Réglages : pas de titre de page ni de conteneur. */
+  embedded?: boolean;
+}
+
+export function MetronomePanel({ embedded = false }: MetronomePanelProps) {
   const [bpm, setBpm] = useState(100);
   const [beatsPerBar, setBeatsPerBar] = useState(4);
   const [subdivision, setSubdivision] = useState<1 | 2 | 4>(1);
@@ -159,195 +164,191 @@ export function MetronomePanel() {
   };
 
   return (
-    <div class="flex-1 overflow-auto p-6 space-y-6">
-      <header class="space-y-1">
-        <h1 class="text-xl font-bold">Métronome</h1>
-        <p class="text-sm text-[var(--color-text-dim)]">
-          Les réglages se modifient à l'arrêt. Les pastilles s'allument au moment où le clic sort
-          des haut-parleurs.
-        </p>
-      </header>
+    <div class={embedded ? "space-y-6" : "flex-1 overflow-auto p-6 space-y-6"}>
+      {!embedded && <h1 class="text-xl font-bold">Métronome</h1>}
 
-      <section class="flex flex-wrap items-center gap-6 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
-        <button
-          type="button"
-          onClick={() => (running ? stop() : void start())}
-          class={`px-5 py-2 rounded font-bold ${running ? "bg-[var(--color-red)] text-white" : "bg-[var(--color-accent)] text-black"}`}
-        >
-          {running ? "Arrêter" : "Démarrer"}
-        </button>
+      <section class="space-y-6 rounded-lg bg-[var(--color-surface)] p-4">
+        <div class="flex flex-wrap items-center gap-6">
+          <button
+            type="button"
+            onClick={() => (running ? stop() : void start())}
+            class={`px-5 py-2 rounded font-bold ${running ? "bg-[var(--color-red)] text-white" : "bg-[var(--color-accent)] text-black"}`}
+          >
+            {running ? "Arrêter" : "Démarrer"}
+          </button>
 
-        <div class="flex items-center gap-3">
-          <div class="flex gap-3">
-            {Array.from({ length: clamp(beatsPerBar, 2, 7) }, (_, i) => {
-              const mutedNow = running && visual.muted;
-              const lit = running && visual.litBeat === i;
-              const cls = lit
-                ? mutedNow
-                  ? "bg-[var(--color-text-dim)] border-[var(--color-text-dim)]"
-                  : i === 0
-                    ? "bg-[var(--color-accent)] border-[var(--color-accent)]"
-                    : "bg-[var(--color-yellow)] border-[var(--color-yellow)]"
-                : "bg-[var(--color-bg)] border-[var(--color-border)]";
-              return (
-                <div
-                  key={i}
-                  class={`w-8 h-8 rounded-full border-2 transition-colors duration-75 ${cls} ${mutedNow && !lit ? "opacity-40" : ""}`}
+          <div class="flex items-center gap-3">
+            <div class="flex gap-3">
+              {Array.from({ length: clamp(beatsPerBar, 2, 7) }, (_, i) => {
+                const mutedNow = running && visual.muted;
+                const lit = running && visual.litBeat === i;
+                const cls = lit
+                  ? mutedNow
+                    ? "bg-[var(--color-text-dim)] border-[var(--color-text-dim)]"
+                    : i === 0
+                      ? "bg-[var(--color-accent)] border-[var(--color-accent)]"
+                      : "bg-[var(--color-yellow)] border-[var(--color-yellow)]"
+                  : "bg-[var(--color-bg)] border-[var(--color-border)]";
+                return (
+                  <div
+                    key={i}
+                    class={`w-8 h-8 rounded-full border-2 transition-colors duration-75 ${cls} ${mutedNow && !lit ? "opacity-40" : ""}`}
+                  />
+                );
+              })}
+            </div>
+            {running && visual.countIn && (
+              <span class="text-sm font-bold text-[var(--color-accent)]">Décompte</span>
+            )}
+            {running && !visual.countIn && visual.muted && (
+              <span class="text-sm text-[var(--color-text-dim)]">Mesure muette</span>
+            )}
+          </div>
+        </div>
+
+        {error && <p class="text-[var(--color-red)]">{error}</p>}
+
+        <div class="grid gap-x-8 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
+          <label class="space-y-1">
+            <span class="block text-sm text-[var(--color-text-dim)]">Tempo</span>
+            <div class="flex items-center gap-3">
+              <input
+                type="range"
+                min={40}
+                max={240}
+                step={1}
+                value={bpm}
+                disabled={running}
+                onInput={(e) => setBpm(clamp(Number(e.currentTarget.value), 40, 240))}
+                class="flex-1"
+              />
+              <input
+                type="number"
+                min={40}
+                max={240}
+                value={bpm}
+                disabled={running}
+                onChange={(e) => {
+                  const v = Number(e.currentTarget.value);
+                  if (Number.isFinite(v)) setBpm(clamp(Math.round(v), 40, 240));
+                }}
+                class={`${inputClass} w-20`}
+              />
+            </div>
+          </label>
+
+          <label class="space-y-1">
+            <span class="block text-sm text-[var(--color-text-dim)]">Temps par mesure</span>
+            <select
+              value={beatsPerBar}
+              disabled={running}
+              onChange={(e) => setBeatsPerBar(Number(e.currentTarget.value))}
+              class={`${inputClass} w-full`}
+            >
+              {[2, 3, 4, 5, 6, 7].map((n) => (
+                <option key={n} value={n}>
+                  {n} temps
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label class="space-y-1">
+            <span class="block text-sm text-[var(--color-text-dim)]">Subdivision</span>
+            <select
+              value={subdivision}
+              disabled={running}
+              onChange={(e) => setSubdivision(Number(e.currentTarget.value) as 1 | 2 | 4)}
+              class={`${inputClass} w-full`}
+            >
+              <option value={1}>Noires</option>
+              <option value={2}>Croches</option>
+              <option value={4}>Doubles croches</option>
+            </select>
+          </label>
+
+          <label class="space-y-1">
+            <span class="block text-sm text-[var(--color-text-dim)]">Décompte</span>
+            <select
+              value={countInBars}
+              disabled={running}
+              onChange={(e) => setCountInBars(Number(e.currentTarget.value))}
+              class={`${inputClass} w-full`}
+            >
+              <option value={0}>Aucun</option>
+              <option value={1}>1 mesure</option>
+              <option value={2}>2 mesures</option>
+            </select>
+          </label>
+
+          <div class="space-y-1">
+            <span
+              class="block text-sm text-[var(--color-text-dim)]"
+              title="0 mesure muette = toujours audible."
+            >
+              Tempo intérieur
+            </span>
+            <div class="flex items-center gap-3 text-sm">
+              <label class="flex items-center gap-1">
+                <input
+                  type="number"
+                  min={0}
+                  max={8}
+                  value={playBars}
+                  disabled={running}
+                  onChange={(e) => {
+                    const v = Number(e.currentTarget.value);
+                    if (Number.isFinite(v)) setPlayBars(clamp(Math.round(v), 0, 8));
+                  }}
+                  class={`${inputClass} w-16`}
                 />
-              );
-            })}
+                mesures audibles
+              </label>
+              <label class="flex items-center gap-1">
+                <input
+                  type="number"
+                  min={0}
+                  max={8}
+                  value={muteBars}
+                  disabled={running}
+                  onChange={(e) => {
+                    const v = Number(e.currentTarget.value);
+                    if (Number.isFinite(v)) setMuteBars(clamp(Math.round(v), 0, 8));
+                  }}
+                  class={`${inputClass} w-16`}
+                />
+                mesures muettes
+              </label>
+            </div>
           </div>
-          {running && visual.countIn && (
-            <span class="text-sm font-bold text-[var(--color-accent)]">Décompte</span>
-          )}
-          {running && !visual.countIn && visual.muted && (
-            <span class="text-sm text-[var(--color-text-dim)]">Mesure muette</span>
-          )}
-        </div>
-      </section>
 
-      {error && <p class="text-[var(--color-red)]">{error}</p>}
-
-      <section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <label class="space-y-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
-          <span class="text-sm text-[var(--color-text-dim)]">Tempo (BPM)</span>
-          <div class="flex items-center gap-3">
-            <input
-              type="range"
-              min={40}
-              max={240}
-              step={1}
-              value={bpm}
-              disabled={running}
-              onInput={(e) => setBpm(clamp(Number(e.currentTarget.value), 40, 240))}
-              class="flex-1"
-            />
-            <input
-              type="number"
-              min={40}
-              max={240}
-              value={bpm}
-              disabled={running}
-              onChange={(e) => {
-                const v = Number(e.currentTarget.value);
-                if (Number.isFinite(v)) setBpm(clamp(Math.round(v), 40, 240));
-              }}
-              class={`${inputClass} w-20`}
-            />
-          </div>
-        </label>
-
-        <label class="space-y-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
-          <span class="text-sm text-[var(--color-text-dim)]">Temps par mesure</span>
-          <select
-            value={beatsPerBar}
-            disabled={running}
-            onChange={(e) => setBeatsPerBar(Number(e.currentTarget.value))}
-            class={`${inputClass} w-full`}
-          >
-            {[2, 3, 4, 5, 6, 7].map((n) => (
-              <option key={n} value={n}>
-                {n} temps
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label class="space-y-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
-          <span class="text-sm text-[var(--color-text-dim)]">Subdivision</span>
-          <select
-            value={subdivision}
-            disabled={running}
-            onChange={(e) => setSubdivision(Number(e.currentTarget.value) as 1 | 2 | 4)}
-            class={`${inputClass} w-full`}
-          >
-            <option value={1}>Noires</option>
-            <option value={2}>Croches</option>
-            <option value={4}>Doubles croches</option>
-          </select>
-        </label>
-
-        <label class="space-y-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
-          <span class="text-sm text-[var(--color-text-dim)]">Décompte</span>
-          <select
-            value={countInBars}
-            disabled={running}
-            onChange={(e) => setCountInBars(Number(e.currentTarget.value))}
-            class={`${inputClass} w-full`}
-          >
-            <option value={0}>Aucun</option>
-            <option value={1}>1 mesure</option>
-            <option value={2}>2 mesures</option>
-          </select>
-        </label>
-
-        <div class="space-y-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
-          <span class="text-sm text-[var(--color-text-dim)]">Tempo intérieur</span>
-          <div class="flex items-center gap-2 text-sm">
-            <label class="flex items-center gap-1">
+          <label class="space-y-1">
+            <span class="block text-sm text-[var(--color-text-dim)]">Volume</span>
+            <div class="flex items-center gap-3">
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={volume}
+                onInput={(e) => onVolume(Number(e.currentTarget.value))}
+                class="flex-1"
+              />
               <input
                 type="number"
                 min={0}
-                max={8}
-                value={playBars}
-                disabled={running}
+                max={100}
+                step={1}
+                value={Math.round(volume * 100)}
                 onChange={(e) => {
                   const v = Number(e.currentTarget.value);
-                  if (Number.isFinite(v)) setPlayBars(clamp(Math.round(v), 0, 8));
+                  if (Number.isFinite(v)) onVolume(clamp(v, 0, 100) / 100);
                 }}
-                class={`${inputClass} w-16`}
+                class={`${inputClass} w-20`}
               />
-              mesures audibles
-            </label>
-            <label class="flex items-center gap-1">
-              <input
-                type="number"
-                min={0}
-                max={8}
-                value={muteBars}
-                disabled={running}
-                onChange={(e) => {
-                  const v = Number(e.currentTarget.value);
-                  if (Number.isFinite(v)) setMuteBars(clamp(Math.round(v), 0, 8));
-                }}
-                class={`${inputClass} w-16`}
-              />
-              mesures muettes
-            </label>
-          </div>
-          <p class="text-xs text-[var(--color-text-dim)]">
-            0 mesure muette = toujours audible.
-          </p>
+            </div>
+          </label>
         </div>
-
-        <label class="space-y-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
-          <span class="text-sm text-[var(--color-text-dim)]">
-            Volume ({Math.round(volume * 100)} %)
-          </span>
-          <div class="flex items-center gap-3">
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.01}
-              value={volume}
-              onInput={(e) => onVolume(Number(e.currentTarget.value))}
-              class="flex-1"
-            />
-            <input
-              type="number"
-              min={0}
-              max={100}
-              step={1}
-              value={Math.round(volume * 100)}
-              onChange={(e) => {
-                const v = Number(e.currentTarget.value);
-                if (Number.isFinite(v)) onVolume(clamp(v, 0, 100) / 100);
-              }}
-              class={`${inputClass} w-20`}
-            />
-          </div>
-        </label>
       </section>
     </div>
   );

@@ -27,7 +27,7 @@ class MidiHub {
   init(): Promise<void> {
     if (this.initPromise) return this.initPromise;
     if (!navigator.requestMIDIAccess) {
-      this._error = "Ce navigateur ne gère pas Web MIDI. Utilise Chrome ou Edge.";
+      this._error = "Ce navigateur ne sait pas lire la batterie : utilise Chrome ou Edge.";
       this.initPromise = Promise.resolve();
       return this.initPromise;
     }
@@ -39,8 +39,9 @@ class MidiHub {
         this.attach();
         access.onstatechange = () => this.attach();
       })
-      .catch((e: unknown) => {
-        this._error = `Accès MIDI refusé : ${String(e)}`;
+      .catch(() => {
+        this._error =
+          "Chrome n'a pas accès à la batterie. Autorise l'accès MIDI dans les réglages du site (icône à gauche de l'adresse).";
         // Permet de réessayer (nouveau appel à init) après un refus.
         this.initPromise = null;
       });

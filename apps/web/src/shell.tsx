@@ -1,34 +1,54 @@
 /** Navigation entre les écrans (routage par hash, sans dépendance). */
 import { useEffect, useState } from "preact/hooks";
-import { CalibrationScreen } from "./components/calibration-screen.tsx";
 import { CoachScreen } from "./components/coach-screen.tsx";
 import { ExerciseScreen } from "./components/exercise-screen.tsx";
 import { HistoryScreen } from "./components/history-screen.tsx";
 import { LibraryScreen } from "./components/library-screen.tsx";
-import { MetronomePanel } from "./components/metronome-panel.tsx";
-import { MidiMonitor } from "./components/midi-monitor.tsx";
-import { ScoreDemo } from "./components/score-demo.tsx";
+import { SettingsScreen } from "./components/settings-screen.tsx";
 
 export { hrefTo, useHashParams } from "./routing.ts";
 
 const ROUTES = [
   { hash: "#/bibliotheque", label: "Bibliothèque", view: LibraryScreen },
-  { hash: "#/coach", label: "Coach", view: CoachScreen },
   { hash: "#/exercice", label: "Exercice", view: ExerciseScreen },
+  { hash: "#/coach", label: "Coach", view: CoachScreen },
   { hash: "#/historique", label: "Historique", view: HistoryScreen },
-  { hash: "#/partition", label: "Partition", view: ScoreDemo },
-  { hash: "#/metronome", label: "Métronome", view: MetronomePanel },
-  { hash: "#/calibration", label: "Calibration", view: CalibrationScreen },
-  { hash: "#/moniteur", label: "Moniteur MIDI", view: MidiMonitor },
+  { hash: "#/reglages", label: "Réglages", view: SettingsScreen },
 ] as const;
 
 const DEFAULT_HASH = "#/bibliotheque";
 
-/** Route courante : partie du hash avant « ? », ou page par défaut si inconnue. */
+/** Anciens hash remplacés par leur nouvel emplacement. */
+const REDIRECTS: Record<string, string> = {
+  "#/calibration": "#/reglages?onglet=calibration",
+  "#/metronome": "#/reglages?onglet=metronome",
+  "#/moniteur": "#/reglages?onglet=batterie",
+  "#/partition": "#/bibliotheque",
+  "#/ancien": "#/bibliotheque",
+};
+
+/** Partie du hash avant « ? ». */
+function baseOf(hash: string): string {
+  const index = hash.indexOf("?");
+  return index === -1 ? hash : hash.slice(0, index);
+}
+
+/**
+ * Route courante : partie du hash avant « ? », page par défaut si inconnue.
+ * Un hash vide ou un ancien hash est réécrit vers sa nouvelle adresse.
+ */
 function currentRoute(): string {
   const hash = location.hash;
-  const index = hash.indexOf("?");
-  const base = index === -1 ? hash : hash.slice(0, index);
+  if (hash === "" || hash === "#/") {
+    history.replaceState(null, "", DEFAULT_HASH);
+    return DEFAULT_HASH;
+  }
+  const base = baseOf(hash);
+  const redirect = REDIRECTS[base];
+  if (redirect !== undefined) {
+    history.replaceState(null, "", redirect);
+    return baseOf(redirect);
+  }
   return ROUTES.some((r) => r.hash === base) ? base : DEFAULT_HASH;
 }
 
@@ -42,13 +62,6 @@ export function Shell() {
 
   const route = ROUTES.find((r) => r.hash === routeHash)!;
   const View = route.view;
-
-  // La page par défaut est la bibliothèque : on normalise un hash vide ou « #/ ».
-  useEffect(() => {
-    if (location.hash === "" || location.hash === "#/") {
-      history.replaceState(null, "", DEFAULT_HASH);
-    }
-  }, []);
 
   return (
     <>
