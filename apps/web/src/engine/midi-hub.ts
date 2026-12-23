@@ -56,6 +56,29 @@ class MidiHub {
     };
   }
 
+  /**
+   * Injecte un coup virtuel (batterie au clavier) : même forme qu'un note on
+   * du TD-4 (canal 10, index 9), distribué à tous les abonnés.
+   */
+  emitVirtual({
+    note,
+    velocity,
+    timeMs,
+  }: {
+    note: number;
+    velocity: number;
+    timeMs: number;
+  }): void {
+    const event: MidiEvent = {
+      type: "noteon",
+      channel: 9,
+      note,
+      velocity,
+      time: timeMs,
+    };
+    for (const listener of [...this.listeners]) listener(event, "Clavier");
+  }
+
   /** Préviens quand la liste des entrées change ; renvoie le désabonnement. */
   onDevicesChange(cb: DevicesListener): () => void {
     this.devicesListeners.add(cb);

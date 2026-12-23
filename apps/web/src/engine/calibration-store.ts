@@ -1,4 +1,5 @@
-/** Persistance de la calibration dans localStorage. */
+/** Persistance de la calibration dans localStorage, séparée par mode d'entrée. */
+import type { InputMode } from "./input-mode.ts";
 
 export interface SavedCalibration {
   offsetMs: number;
@@ -8,11 +9,14 @@ export interface SavedCalibration {
   dateIso: string;
 }
 
-const STORAGE_KEY = "laurent:calibration";
+function storageKey(mode: InputMode): string {
+  // Clé historique conservée pour la batterie (compatibilité).
+  return mode === "clavier" ? "laurent:calibration:clavier" : "laurent:calibration";
+}
 
-export function loadCalibration(): SavedCalibration | null {
+export function loadCalibration(mode: InputMode): SavedCalibration | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey(mode));
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return null;
@@ -46,9 +50,9 @@ export function loadCalibration(): SavedCalibration | null {
   }
 }
 
-export function saveCalibration(c: SavedCalibration): void {
+export function saveCalibration(mode: InputMode, c: SavedCalibration): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(c));
+    localStorage.setItem(storageKey(mode), JSON.stringify(c));
   } catch {
     // stockage indisponible ou plein : on ignore
   }

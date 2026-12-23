@@ -1,6 +1,6 @@
 /**
- * Écran de calibration : l'utilisateur joue la caisse claire sur chaque clic
- * (ou appuie sur Espace), on mesure le décalage médian et la régularité.
+ * Écran de calibration : l'utilisateur frappe un pad (ou une touche en mode
+ * clavier) sur chaque clic, on mesure le décalage médian et la régularité.
  */
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
@@ -13,6 +13,7 @@ import {
 import { Metronome } from "../engine/metronome.ts";
 import { midiHub } from "../engine/midi-hub.ts";
 import { loadCalibration, saveCalibration, type SavedCalibration } from "../engine/calibration-store.ts";
+import { useInputMode } from "../engine/input-mode.ts";
 
 /** 1 mesure de décompte en 4/4 + 8 mesures de noires = 32 clics attendus. */
 const TOTAL_CLICKS = 32;
@@ -82,6 +83,7 @@ interface CalibrationScreenProps {
 }
 
 export function CalibrationScreen({ embedded = false }: CalibrationScreenProps) {
+  const [mode] = useInputMode();
   const [bpm, setBpm] = useState(100);
   const [phase, setPhase] = useState<Phase>("idle");
   const [hitCount, setHitCount] = useState(0);
@@ -90,14 +92,13 @@ export function CalibrationScreen({ embedded = false }: CalibrationScreenProps) 
   const [result, setResult] = useState<CalibrationResult | null>(null);
   const [resultBpm, setResultBpm] = useState(100);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<SavedCalibration | null>(() => loadCalibration());
+  const [saved, setSaved] = useState<SavedCalibration | null>(() => loadCalibration(mode));
   const [midiError, setMidiError] = useState<string | null>(null);
 
   const ctxRef = useRef<AudioContext | null>(null);
   const metroRef = useRef<Metronome | null>(null);
   const unsubClickRef = useRef<(() => void) | null>(null);
   const unsubMidiRef = useRef<(() => void) | null>(null);
-  const keyAbortRef = useRef<AbortController | null>(null);
   const finishTimerRef = useRef<number | null>(null);
   const expectedRef = useRef<number[]>([]);
   const hitsRef = useRef<number[]>([]);
@@ -108,8 +109,6 @@ export function CalibrationScreen({ embedded = false }: CalibrationScreenProps) 
     unsubClickRef.current = null;
     unsubMidiRef.current?.();
     unsubMidiRef.current = null;
-    keyAbortRef.current?.abort();
-    keyAbortRef.current = null;
     if (finishTimerRef.current !== null) {
       window.clearTimeout(finishTimerRef.current);
       finishTimerRef.current = null;
@@ -164,7 +163,7 @@ export function CalibrationScreen({ embedded = false }: CalibrationScreenProps) 
     expectedRef.current = [];
     hitsRef.current = [];
     measureBpmRef.current = bpm;
-    // Sinon la barre Espace (raccourci « coup ») activerait aussi le bouton qui a le focus.
+    // Sinon la barre Espace (grosse caisse au clavier) activerait aussi le bouton qui a le focus.
     (document.activeElement as HTMLElement | null)?.blur();
 
     let ctx = ctxRef.current;
@@ -205,21 +204,9 @@ export function CalibrationScreen({ embedded = false }: CalibrationScreenProps) 
     void midiHub.init().then(() => setMidiError(midiHub.error));
     unsubMidiRef.current = midiHub.subscribe((event) => {
       if (event.type !== "noteon") return;
-      if (padForInputNote(event.note)?.pad !== "snare") return;
+      if (!padForInputNote(event.note)) return;
       recordHit(event.time);
     });
-
-    const keyAbort = new AbortController();
-    keyAbortRef.current = keyAbort;
-    window.addEventListener(
-      "keydown",
-      (e) => {
-        if (e.code !== "Space" || e.repeat) return;
-        e.preventDefault();
-        recordHit(e.timeStamp);
-      },
-      { signal: keyAbort.signal },
-    );
 
     const config: MetronomeConfig = {
       bpm,
@@ -246,12 +233,15 @@ export function CalibrationScreen({ embedded = false }: CalibrationScreenProps) 
       if (finishTimerRef.current !== null) window.clearTimeout(finishTimerRef.current);
       unsubClickRef.current?.();
       unsubMidiRef.current?.();
-      keyAbortRef.current?.abort();
       metroRef.current?.stop();
       const ctx = ctxRef.current;
       if (ctx) void ctx.close().catch(() => {});
     };
   }, []);
+
+  useEffect(() => {
+    setSaved(loadCalibration(mode));
+  }, [mode]);
 
   const save = () => {
     if (!result) return;
@@ -262,7 +252,7 @@ export function CalibrationScreen({ embedded = false }: CalibrationScreenProps) 
       bpm: resultBpm,
       dateIso: new Date().toISOString(),
     };
-    saveCalibration(c);
+    saveCalibration(mode, c);
     setSaved(c);
   };
 
@@ -278,9 +268,11 @@ export function CalibrationScreen({ embedded = false }: CalibrationScreenProps) 
         {!embedded && <h1 class="text-xl font-bold">Calibration</h1>}
         <p
           class="text-sm text-[var(--color-text-dim)]"
-          title="Sans batterie : la barre Espace compte aussi comme un coup. Une mesure de décompte (4/4) puis 8 mesures de noires (32 clics)."
+          title="Une mesure de décompte (4/4) puis 8 mesures de noires (32 clics)."
         >
-          Joue la caisse claire sur chaque clic.
+          {mode === "clavier"
+            ? "Appuie sur Espace (ou une touche de pad) sur chaque clic."
+            : "Frappe un pad sur chaque clic."}
         </p>
       </header>
 
@@ -325,7 +317,7 @@ export function CalibrationScreen({ embedded = false }: CalibrationScreenProps) 
         )}
       </section>
 
-      {midiError && (
+      {mode === "batterie" && midiError && (
         <p class="text-sm text-[var(--color-text-dim)]">
           {midiError}{" "}
           <button type="button" onClick={retryMidi} class="underline hover:text-white">

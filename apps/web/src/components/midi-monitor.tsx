@@ -12,6 +12,10 @@ import {
   type PadId,
 } from "@laurent/core";
 import { midiHub } from "../engine/midi-hub.ts";
+import { useInputMode } from "../engine/input-mode.ts";
+import { keysForPad } from "../engine/keyboard-kit.ts";
+import { useKeyLabels } from "../engine/use-key-labels.ts";
+import { KeyCap } from "./key-cap.tsx";
 
 interface Row {
   id: number;
@@ -29,6 +33,8 @@ interface MidiMonitorProps {
 }
 
 export function MidiMonitor({ embedded = false }: MidiMonitorProps) {
+  const [mode] = useInputMode();
+  const keyLabels = useKeyLabels();
   const [error, setError] = useState<string | null>(null);
   const [inputs, setInputs] = useState<string[]>([]);
   const [rows, setRows] = useState<Row[]>([]);
@@ -80,23 +86,25 @@ export function MidiMonitor({ embedded = false }: MidiMonitorProps) {
 
   return (
     <div class={embedded ? "space-y-6" : "flex-1 overflow-auto p-6 space-y-6"}>
-      <header class="space-y-1">
-        {!embedded && <h1 class="text-xl font-bold">Test de la batterie</h1>}
-        {error ? (
-          <p class="text-sm text-[var(--color-red)]">{error}</p>
-        ) : (
-          <p class="text-sm">
-            Entrées MIDI :{" "}
-            {inputs.length ? (
-              <span class="text-[var(--color-green)]">{inputs.join(", ")}</span>
-            ) : (
-              <span class="text-[var(--color-text-dim)]">
-                aucune (branche l'UM-1EX sur MIDI OUT du TD-4)
-              </span>
-            )}
-          </p>
-        )}
-      </header>
+      {mode === "batterie" && (
+        <header class="space-y-1">
+          {!embedded && <h1 class="text-xl font-bold">Test de la batterie</h1>}
+          {error ? (
+            <p class="text-sm text-[var(--color-red)]">{error}</p>
+          ) : (
+            <p class="text-sm">
+              Entrées MIDI :{" "}
+              {inputs.length ? (
+                <span class="text-[var(--color-green)]">{inputs.join(", ")}</span>
+              ) : (
+                <span class="text-[var(--color-text-dim)]">
+                  aucune (branche l'UM-1EX sur MIDI OUT du TD-4)
+                </span>
+              )}
+            </p>
+          )}
+        </header>
+      )}
 
       <section class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {TD4_PADS.map((pad) => {
@@ -111,6 +119,13 @@ export function MidiMonitor({ embedded = false }: MidiMonitorProps) {
               class={`rounded-lg border p-4 ${active ? "pad-flash border-[var(--color-accent)]" : "border-[var(--color-border)]"} bg-[var(--color-surface)]`}
             >
               <div class="text-lg font-bold">{pad.label}</div>
+              {mode === "clavier" && (
+                <div class="mt-1 flex flex-wrap items-center gap-1">
+                  {keysForPad(pad.id).map((code) => (
+                    <KeyCap key={code} label={keyLabels.get(code) ?? code} />
+                  ))}
+                </div>
+              )}
               <div class="mt-2 text-sm min-h-5 tabular-nums">
                 {(counts[pad.id] ?? 0) > 0 && (
                   <>

@@ -1,4 +1,5 @@
 export * from "./kit.ts";
+export * from "./keyboard-kit.ts";
 export * from "./midi.ts";
 export * from "./alphatex.ts";
 export * from "./clock.ts";

@@ -119,10 +119,10 @@ export class AudioEngine {
   loaded = false;
 
   constructor() {
-    // Use the system's native sample rate and request balanced latency.
-    // "interactive" can cause underruns on Linux when many nodes are created rapidly.
+    // Sample rate native du système et latence faible : la batterie virtuelle
+    // au clavier doit suivre la frappe.
     this.ctx = new AudioContext({
-      latencyHint: "playback",
+      latencyHint: "interactive",
     });
 
     // No compressor/limiter — they cause pumping artifacts on drum transients.
@@ -133,7 +133,9 @@ export class AudioEngine {
   }
 
   async loadKit(basePath: string): Promise<void> {
-    await this.resume();
+    // Le décodage fonctionne même contexte suspendu : on ne bloque pas le
+    // chargement sur une reprise qui attend un geste utilisateur.
+    void this.resume().catch(() => {});
     const entries = buildSampleList(SAMPLE_FILES, basePath);
     this.kit = await loadSampleKit(this.ctx, entries);
     this.loaded = true;

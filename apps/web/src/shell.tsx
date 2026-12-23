@@ -5,6 +5,8 @@ import { ExerciseScreen } from "./components/exercise-screen.tsx";
 import { HistoryScreen } from "./components/history-screen.tsx";
 import { LibraryScreen } from "./components/library-screen.tsx";
 import { SettingsScreen } from "./components/settings-screen.tsx";
+import { useInputMode, type InputMode } from "./engine/input-mode.ts";
+import { startKeyboardKit } from "./engine/keyboard-kit.ts";
 
 export { hrefTo, useHashParams } from "./routing.ts";
 
@@ -52,8 +54,17 @@ function currentRoute(): string {
   return ROUTES.some((r) => r.hash === base) ? base : DEFAULT_HASH;
 }
 
+const INPUT_MODES: readonly { mode: InputMode; label: string }[] = [
+  { mode: "batterie", label: "Batterie" },
+  { mode: "clavier", label: "Clavier" },
+];
+
 export function Shell() {
   const [routeHash, setRouteHash] = useState(currentRoute);
+  const [inputMode, changeInputMode] = useInputMode();
+  useEffect(() => {
+    startKeyboardKit();
+  }, []);
   useEffect(() => {
     const onChange = () => setRouteHash(currentRoute());
     window.addEventListener("hashchange", onChange);
@@ -76,6 +87,23 @@ export function Shell() {
             {r.label}
           </a>
         ))}
+        <div class="ml-auto flex items-center gap-1 pl-4 shrink-0">
+          {INPUT_MODES.map(({ mode, label }) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => changeInputMode(mode)}
+              aria-pressed={mode === inputMode}
+              class={`px-3 py-1 rounded whitespace-nowrap ${
+                mode === inputMode
+                  ? "bg-[var(--color-border)] text-white"
+                  : "text-[var(--color-text-dim)] hover:text-white"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </nav>
       <View />
     </>

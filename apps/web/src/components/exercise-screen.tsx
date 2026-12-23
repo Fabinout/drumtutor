@@ -3,12 +3,13 @@
  * Web MIDI ou au clavier, notation en direct (ou à l'aveugle) puis bilan détaillé
  * et coloration de la partition.
  */
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import * as alphaTab from "@coderline/alphatab";
 import {
   TD4_PADS,
   computeStats,
   describeTiming,
+  drumTex,
   findOffPad,
   exerciseTex,
   extractDrumNotes,
@@ -17,7 +18,6 @@ import {
   padForInputNote,
   parseSticking,
   worstStatusByScoreNote,
-  type Articulation,
   type Decision,
   type ExerciseProgress,
   type ExpectedNote,
@@ -26,7 +26,6 @@ import {
   type MetronomeConfig,
   type NextStep,
   type NoteStatus,
-  type PadId,
   type PlayedHit,
   type StickingStroke,
   type TakeStats,
@@ -37,6 +36,10 @@ import { useCatalog } from "../exercises/use-catalog.ts";
 import { Metronome } from "../engine/metronome.ts";
 import { midiHub } from "../engine/midi-hub.ts";
 import { loadCalibration, type SavedCalibration } from "../engine/calibration-store.ts";
+import { useInputMode } from "../engine/input-mode.ts";
+import { keysForPad } from "../engine/keyboard-kit.ts";
+import { useKeyLabels } from "../engine/use-key-labels.ts";
+import { KeyCap } from "./key-cap.tsx";
 import { hrefTo, useHashParams } from "../routing.ts";
 import { loadSpeakPref, saveSpeakPref, speakText } from "../utils/speech.ts";
 
@@ -101,17 +104,6 @@ const STATUS_COLORS: Record<NoteStatus, [number, number, number]> = {
   good: [0xea, 0xb3, 0x08],
   ok: [0xf9, 0x73, 0x16],
   miss: [0xef, 0x44, 0x44],
-};
-
-/** Raccourcis clavier pour tester sans batterie (vélocité 100). */
-const KEY_HITS: Record<string, { pad: PadId; articulation: Articulation }> = {
-  Space: { pad: "snare", articulation: "hit" },
-  KeyJ: { pad: "snare", articulation: "hit" },
-  KeyF: { pad: "kick", articulation: "hit" },
-  KeyK: { pad: "hihat", articulation: "closed" },
-  KeyL: { pad: "hihat", articulation: "open" },
-  KeyC: { pad: "crash", articulation: "hit" },
-  KeyR: { pad: "ride", articulation: "hit" },
 };
 
 const SIXTEENTH_LABELS = ["1", "e", "&", "a"];
@@ -202,6 +194,8 @@ const DEFAULT_EXERCISE_ID = "groove-h8-1-3";
 export function ExerciseScreen() {
   const params = useHashParams();
   const idParam = params.get("id");
+  const [inputMode, changeInputMode] = useInputMode();
+  const keyLabels = useKeyLabels();
   const { exercises: catalog, byId } = useCatalog();
   const defaultExercise = byId.get(DEFAULT_EXERCISE_ID) ?? catalog[0]!;
   const requested = idParam === null ? undefined : byId.get(idParam);
@@ -217,9 +211,13 @@ export function ExerciseScreen() {
   const [result, setResult] = useState<MatchResult | null>(null);
   const [stats, setStats] = useState<TakeStats | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [midiError, setMidiError] = useState<string | null>(null);
+  const [midiStatus, setMidiStatus] = useState<{
+    checked: boolean;
+    error: string | null;
+    inputs: string[];
+  }>({ checked: false, error: null, inputs: [] });
   const [calibration, setCalibration] = useState<SavedCalibration | null>(() =>
-    loadCalibration(),
+    loadCalibration(inputMode),
   );
   const [progress, setProgress] = useState<ExerciseProgress | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -239,7 +237,6 @@ export function ExerciseScreen() {
   const metroRef = useRef<Metronome | null>(null);
   const unsubClickRef = useRef<(() => void) | null>(null);
   const unsubMidiRef = useRef<(() => void) | null>(null);
-  const keyAbortRef = useRef<AbortController | null>(null);
   const finishTimerRef = useRef<number | null>(null);
   const loopTimerRef = useRef<number | null>(null);
   const sessionRef = useRef<Session | null>(null);
@@ -274,8 +271,6 @@ export function ExerciseScreen() {
     unsubClickRef.current = null;
     unsubMidiRef.current?.();
     unsubMidiRef.current = null;
-    keyAbortRef.current?.abort();
-    keyAbortRef.current = null;
     if (finishTimerRef.current !== null) {
       window.clearTimeout(finishTimerRef.current);
       finishTimerRef.current = null;
@@ -478,10 +473,10 @@ export function ExerciseScreen() {
     cleanupPlayback();
     clearNoteColors(true);
 
-    // Sinon la barre Espace (raccourci « coup ») activerait aussi le bouton qui a le focus.
+    // Sinon la barre Espace (grosse caisse au clavier) activerait aussi le bouton qui a le focus.
     (document.activeElement as HTMLElement | null)?.blur();
 
-    const calib = loadCalibration();
+    const calib = loadCalibration(inputMode);
     setCalibration(calib);
     const calibrationOffsetMs = calib?.offsetMs ?? 0;
 
@@ -557,7 +552,6 @@ export function ExerciseScreen() {
       }, 100);
     });
 
-    void midiHub.init().then(() => setMidiError(midiHub.error));
     unsubMidiRef.current = midiHub.subscribe((event) => {
       if (event.type !== "noteon") return;
       const mapped = padForInputNote(event.note);
@@ -569,25 +563,6 @@ export function ExerciseScreen() {
         velocity: event.velocity,
       });
     });
-
-    const keyAbort = new AbortController();
-    keyAbortRef.current = keyAbort;
-    window.addEventListener(
-      "keydown",
-      (e) => {
-        if (e.repeat) return;
-        const mapped = KEY_HITS[e.code];
-        if (!mapped) return;
-        e.preventDefault();
-        recordHit({
-          timeMs: e.timeStamp,
-          pad: mapped.pad,
-          articulation: mapped.articulation,
-          velocity: 100,
-        });
-      },
-      { signal: keyAbort.signal },
-    );
 
     const config: MetronomeConfig = {
       bpm: takeBpm,
@@ -674,7 +649,6 @@ export function ExerciseScreen() {
       player: { playerMode: "Disabled" },
     });
     apiRef.current = a;
-    void midiHub.init().then(() => setMidiError(midiHub.error));
     return () => {
       clearNoteColors(false);
       a.destroy();
@@ -738,11 +712,45 @@ export function ExerciseScreen() {
     setBpm(next.tempo.start);
   }, [idParam, byId]);
 
+  // Écoute l'état MIDI (erreur ou aucune entrée) pour proposer le mode clavier.
+  useEffect(() => {
+    let cancelled = false;
+    const sync = () => {
+      if (cancelled) return;
+      setMidiStatus({ checked: true, error: midiHub.error, inputs: midiHub.inputNames });
+    };
+    const unsubscribe = midiHub.onDevicesChange(sync);
+    void midiHub.init().then(sync);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
+
+  // La calibration dépend du mode d'entrée actif.
+  useEffect(() => {
+    setCalibration(loadCalibration(inputMode));
+  }, [inputMode]);
+
+  // Pads utilisés par l'exercice affiché, pour la légende du mode clavier.
+  const legendPads = useMemo(() => {
+    if (inputMode !== "clavier") return [];
+    try {
+      const score = alphaTab.importer.ScoreLoader.loadAlphaTex(
+        drumTex({ tempo: exercise.tempo.start, body: exercise.body }),
+      );
+      const notes = extractDrumNotes(score, { bpm: exercise.tempo.start, loops: 1 });
+      const used = new Set(notes.map((note) => note.pad));
+      return TD4_PADS.filter((pad) => used.has(pad.id));
+    } catch {
+      return [];
+    }
+  }, [exercise, inputMode]);
+
   // Nettoyage complet au démontage.
   useEffect(() => {
     return () => {
       cleanupPlayback();
-      keyAbortRef.current?.abort();
       sessionRef.current = null;
       metroRef.current = null;
       const ctx = ctxRef.current;
@@ -771,6 +779,8 @@ export function ExerciseScreen() {
     }
   }
   const afterTake = phase === "done";
+  const noBattery =
+    midiStatus.checked && (midiStatus.error !== null || midiStatus.inputs.length === 0);
 
   return (
     <div class="flex-1 min-h-0 overflow-auto">
@@ -812,8 +822,17 @@ export function ExerciseScreen() {
           </p>
         )}
 
-        {midiError && (
-          <p class="text-xs text-[var(--color-text-dim)]">{midiError}</p>
+        {inputMode === "batterie" && noBattery && (
+          <p class="text-xs text-[var(--color-text-dim)]" title={midiStatus.error ?? undefined}>
+            Pas de batterie détectée.{" "}
+            <button
+              type="button"
+              onClick={() => changeInputMode("clavier")}
+              class="text-[var(--color-text)] underline hover:text-white"
+            >
+              Jouer au clavier
+            </button>
+          </p>
         )}
 
         {serverError !== null && (
@@ -877,6 +896,22 @@ export function ExerciseScreen() {
           </button>
         </div>
       </section>
+
+      {inputMode === "clavier" && legendPads.length > 0 && (
+        <section class="px-4 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-[var(--color-border)] text-xs text-[var(--color-text-dim)]">
+          {legendPads.map((pad) => (
+            <span key={pad.id} class="inline-flex items-center gap-1.5">
+              <span class="inline-flex items-center gap-1">
+                {keysForPad(pad.id).map((code) => (
+                  <KeyCap key={code} label={keyLabels.get(code) ?? code} />
+                ))}
+              </span>
+              {pad.label}
+            </span>
+          ))}
+          <span>Maj = accent</span>
+        </section>
+      )}
 
       {stickingStrokes !== null && (
         <section class="px-4 py-2 space-y-1 border-t border-[var(--color-border)] bg-[var(--color-surface)]">
