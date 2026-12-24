@@ -81,14 +81,14 @@ describe("matchHits", () => {
     expect(result.notes.map((r) => r.note)).toEqual(expected);
   });
 
-  it("classe aux bornes 15 / 35 / 70 ms", () => {
+  it("classe aux bornes 15 / 35 / 90 ms", () => {
     const cases: [number, string][] = [
       [15, "perfect"],
       [-15, "perfect"],
       [35, "good"],
       [-35, "good"],
-      [70, "ok"],
-      [-70, "ok"],
+      [90, "ok"],
+      [-90, "ok"],
     ];
     for (const [delta, status] of cases) {
       const expected = [note("snare", 1000)];
@@ -97,16 +97,17 @@ describe("matchHits", () => {
       expect(result.notes[0].deltaMs).toBe(delta);
       expect(result.extras).toHaveLength(0);
     }
-    // Au-delà de 70 ms : raté + coup en trop.
+    // Au-delà de 90 ms : note ratée, jouée hors tolérance (pas un coup en trop).
     // (une grosse caisse plus loin garde le coup dans la durée de l'exercice)
     const missed = matchHits(
       [note("snare", 1000), note("kick", 3000)],
-      [hit("snare", 1071), hit("kick", 3000)],
+      [hit("snare", 1091), hit("kick", 3000)],
     );
     expect(missed.notes[0].status).toBe("miss");
     expect(missed.notes[0].hit).toBeUndefined();
     expect(missed.notes[0].deltaMs).toBeUndefined();
-    expect(missed.extras).toEqual([hit("snare", 1071)]);
+    expect(missed.notes[0].offWindowMs).toBe(91);
+    expect(missed.extras).toEqual([]);
   });
 
   it("sépare l'appariement par pad : mauvais pad = miss + extra", () => {
@@ -207,7 +208,7 @@ describe("matchHits", () => {
     expect(within.notes[1].deltaMs).toBe(50);
     expect(within.extras).toHaveLength(0);
 
-    // +55 ms : au-delà de la fenêtre réduite (50) malgré okMs = 70 -> raté + en trop.
+    // +55 ms : au-delà de la fenêtre réduite (50) malgré okMs = 90 -> raté, joué hors tolérance.
     const outside = matchHits(expected, [
       hit("snare", 0),
       hit("snare", 180),
@@ -216,7 +217,8 @@ describe("matchHits", () => {
     ]);
     expect(outside.notes[1].status).toBe("miss");
     expect(outside.notes[1].hit).toBeUndefined();
-    expect(outside.extras).toEqual([hit("snare", 180)]);
+    expect(outside.notes[1].offWindowMs).toBe(55);
+    expect(outside.extras).toEqual([]);
   });
 
   it("une note seule sur son pad garde la fenêtre okMs", () => {
@@ -494,5 +496,35 @@ describe("coups hors de l'exercice", () => {
     const result = matchHits(expected, [hit("snare", 500), hit("snare", 1000), hit("snare", 1500), hit("snare", 2000)]);
     expect(result.outside.map((h) => h.timeMs)).toEqual([500]);
     expect(result.extras.map((h) => h.timeMs)).toEqual([1500]);
+  });
+});
+
+describe("notes jouées hors tolérance", () => {
+  it("compte une note précipitée comme ratée et trop tôt, pas comme un coup en trop", () => {
+    // Croches à 90 BPM (333 ms) : la caisse claire arrive 100 ms trop tôt.
+    const expected = [note("snare", 0), note("snare", 667), note("snare", 1333)];
+    const result = matchHits(expected, [hit("snare", 0), hit("snare", 567), hit("snare", 1333)]);
+    expect(result.notes[1].status).toBe("miss");
+    expect(result.notes[1].offWindowMs).toBe(-100);
+    expect(result.extras).toEqual([]);
+    const stats = computeStats(result);
+    expect(stats.offWindow).toBe(1);
+    expect(stats.offWindowMeanMs).toBe(-100);
+    expect(stats.extras).toBe(0);
+  });
+
+  it("garde en trop un coup loin de toute note ratée", () => {
+    const expected = [note("snare", 0), note("snare", 1000), note("snare", 2000)];
+    const result = matchHits(expected, [hit("snare", 0), hit("snare", 500), hit("snare", 2000)]);
+    expect(result.notes[1].status).toBe("miss");
+    expect(result.notes[1].offWindowMs).toBeUndefined();
+    expect(result.extras.map((h) => h.timeMs)).toEqual([500]);
+  });
+
+  it("ne rattache pas un coup d'un autre pad", () => {
+    const expected = [note("snare", 0), note("kick", 1000), note("snare", 2000)];
+    const result = matchHits(expected, [hit("snare", 0), hit("snare", 1050), hit("snare", 2000)]);
+    expect(result.notes[1].offWindowMs).toBeUndefined();
+    expect(result.extras.map((h) => h.timeMs)).toEqual([1050]);
   });
 });

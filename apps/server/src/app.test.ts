@@ -57,6 +57,8 @@ function makeStats(overrides: Partial<TakeStats> = {}): TakeStats {
     perPad: {},
     perSixteenth: [],
     articulationErrors: 0,
+    offWindow: 0,
+    offWindowMeanMs: null,
     ...overrides,
   };
 }

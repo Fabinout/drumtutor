@@ -189,6 +189,32 @@ const ARTICULATION_NAMES: Partial<Record<Articulation, string>> = {
   hit: "normalement",
 };
 
+/**
+ * Notes jouées hors tolérance (trop tôt ou trop tard) : sens moyen et mesure
+ * où elles se concentrent, ex. « 6 notes précipitées (en moyenne 90 ms trop tôt), surtout mesure 2. »
+ */
+function offWindowSentence(result: MatchResult, stats: TakeStats): string | null {
+  if (stats.offWindow < 2 || stats.offWindowMeanMs === null) return null;
+  const off = result.notes.filter((r) => r.offWindowMs !== undefined);
+  const early = off.filter((r) => (r.offWindowMs ?? 0) < 0).length;
+  const mostlyEarly = early * 2 >= off.length;
+  const meanAbs = Math.round(Math.abs(stats.offWindowMeanMs));
+  const perBar = new Map<number, number>();
+  for (const r of off) perBar.set(r.note.bar, (perBar.get(r.note.bar) ?? 0) + 1);
+  let topBar = 0;
+  let topCount = 0;
+  for (const [bar, count] of perBar) {
+    if (count > topCount) {
+      topBar = bar;
+      topCount = count;
+    }
+  }
+  const where = perBar.size > 1 && topCount * 2 >= off.length ? `, surtout mesure ${topBar + 1}` : perBar.size === 1 ? `, mesure ${topBar + 1}` : "";
+  const what = mostlyEarly ? "précipitées" : "retenues";
+  const dir = mostlyEarly ? "trop tôt" : "trop tard";
+  return `${off.length} notes ${what} hors tolérance (en moyenne ${meanAbs} ms ${dir})${where}.`;
+}
+
 /** Erreur d'articulation la plus fréquente (ex. charleston ouverte au lieu de fermée), ou null. */
 function articulationSentence(result: MatchResult): string | null {
   const counts = new Map<string, { pad: PadId; played: Articulation; expected: Articulation; n: number }>();
@@ -1184,6 +1210,9 @@ export function ExerciseScreen() {
                 <p class="text-sm">
                   {timingSentence(stats, timing)}. Régularité :{" "}
                   <span class="tabular-nums">{formatMs(stats.stdMs)}</span>.
+                  {offWindowSentence(result, stats) !== null && (
+                    <span class="block text-[var(--color-orange)]">{offWindowSentence(result, stats)}</span>
+                  )}
                   {articulationSentence(result) !== null && (
                     <span class="block text-[var(--color-orange)]">{articulationSentence(result)}</span>
                   )}
@@ -1217,6 +1246,11 @@ export function ExerciseScreen() {
                     {stats.miss > 0 && (
                       <span style={{ color: "#ef4444" }} class="tabular-nums">
                         {stats.miss} ratées
+                        {stats.offWindow > 0 && (
+                          <span class="text-[var(--color-text-dim)]">
+                            {" "}dont {stats.offWindow} jouée{stats.offWindow > 1 ? "s" : ""} hors tolérance
+                          </span>
+                        )}
                       </span>
                     )}
                     {stats.extras > 0 && (

@@ -25,7 +25,7 @@ export interface ScoringWindows {
 export const DEFAULT_WINDOWS: ScoringWindows = {
   perfectMs: 15,
   goodMs: 35,
-  okMs: 70,
+  okMs: 90,
   maxGapFraction: 0.4,
 };
 
@@ -40,6 +40,11 @@ export interface NoteResult {
    * un pad où elle compte (charleston, caisse claire, ride), true sinon.
    */
   articulationOk?: boolean;
+  /**
+   * Note ratée mais jouée hors tolérance : écart signé (ms) du coup le plus
+   * proche sur le même pad (négatif = trop tôt). Ce coup n'est pas « en trop ».
+   */
+  offWindowMs?: number;
 }
 
 export interface MatchResult {
@@ -189,6 +194,61 @@ function statusFor(deltaAbs: number, windows: ScoringWindows): NoteStatus {
   return "ok";
 }
 
+/** Écart maximal (ms) pour rattacher un coup hors tolérance à une note ratée. */
+const OFF_WINDOW_MAX_MS = 250;
+
+/**
+ * Rattache aux notes ratées les coups non appariés joués juste à côté (même
+ * groupe de pad, plus près de cette note que de ses voisines) : c'est une note
+ * jouée trop tôt ou trop tard, pas un coup en trop. La note reste ratée.
+ * Renvoie l'ensemble des coups ainsi rattachés.
+ */
+function pairOffWindow(
+  expected: ExpectedNote[],
+  results: NoteResult[],
+  extras: PlayedHit[],
+  windows: ScoringWindows,
+): Set<PlayedHit> {
+  const paired = new Set<PlayedHit>();
+  // Temps des notes par groupe, pour la distance aux voisines.
+  const groupTimes = new Map<MatchGroup, number[]>();
+  expected.forEach((note) => {
+    const key = matchGroup(note.pad, note.articulation);
+    const list = groupTimes.get(key) ?? [];
+    list.push(note.timeMs);
+    groupTimes.set(key, list);
+  });
+  for (const list of groupTimes.values()) list.sort((a, b) => a - b);
+
+  const candidates: { noteIdx: number; hit: PlayedHit; delta: number }[] = [];
+  results.forEach((result, noteIdx) => {
+    if (result.status !== "miss") return;
+    const note = result.note;
+    const key = matchGroup(note.pad, note.articulation);
+    const times = groupTimes.get(key) ?? [];
+    let gap = Infinity;
+    for (const time of times) {
+      const d = Math.abs(time - note.timeMs);
+      if (d > EPS) gap = Math.min(gap, d);
+    }
+    const limit = Math.min(OFF_WINDOW_MAX_MS, gap === Infinity ? 2 * windows.okMs : gap / 2);
+    for (const hit of extras) {
+      if (matchGroup(hit.pad, hit.articulation) !== key) continue;
+      const delta = hit.timeMs - note.timeMs;
+      if (Math.abs(delta) < limit) candidates.push({ noteIdx, hit, delta });
+    }
+  });
+  candidates.sort((a, b) => Math.abs(a.delta) - Math.abs(b.delta));
+  const usedNotes = new Set<number>();
+  for (const c of candidates) {
+    if (usedNotes.has(c.noteIdx) || paired.has(c.hit)) continue;
+    usedNotes.add(c.noteIdx);
+    paired.add(c.hit);
+    results[c.noteIdx] = { ...results[c.noteIdx], offWindowMs: c.delta };
+  }
+  return paired;
+}
+
 /**
  * Met en correspondance les notes attendues et les coups joués.
  * L'appariement est fait séparément par pad, de façon optimale (pas gloutonne).
@@ -262,6 +322,8 @@ export function matchHits(
     });
   }
 
+  const offWindowHits = pairOffWindow(expected, results, extras, windows);
+
   // Les coups non appariés hors de la durée de l'exercice ne sont pas « en trop ».
   let firstMs = Infinity;
   let lastMs = -Infinity;
@@ -272,6 +334,7 @@ export function matchHits(
   const inside: PlayedHit[] = [];
   const outside: PlayedHit[] = [];
   for (const hit of extras) {
+    if (offWindowHits.has(hit)) continue;
     const out = hit.timeMs < firstMs - windows.okMs || hit.timeMs > lastMs + windows.okMs;
     (out ? outside : inside).push(hit);
   }
@@ -318,6 +381,10 @@ export interface TakeStats {
   perPad: Partial<Record<PadId, PadStats>>;
   perSixteenth: SixteenthStats[];
   articulationErrors: number;
+  /** Notes ratées mais jouées hors tolérance (trop tôt ou trop tard). */
+  offWindow: number;
+  /** Écart moyen signé de ces notes (négatif = trop tôt), null si aucune. */
+  offWindowMeanMs: number | null;
 }
 
 /** Moyenne et écart-type (population) d'une série, ou null si vide. */
@@ -344,6 +411,8 @@ export function computeStats(result: MatchResult): TakeStats {
   let ok = 0;
   let miss = 0;
   let articulationErrors = 0;
+  let offWindow = 0;
+  let offWindowSumMs = 0;
   let weightSum = 0;
 
   const matched: { note: ExpectedNote; deltaMs: number; hit: PlayedHit }[] = [];
@@ -361,6 +430,10 @@ export function computeStats(result: MatchResult): TakeStats {
         break;
       case "miss":
         miss++;
+        if (noteResult.offWindowMs !== undefined) {
+          offWindow++;
+          offWindowSumMs += noteResult.offWindowMs;
+        }
         break;
     }
     weightSum += SCORE_WEIGHTS[noteResult.status];
@@ -491,5 +564,7 @@ export function computeStats(result: MatchResult): TakeStats {
     perPad,
     perSixteenth,
     articulationErrors,
+    offWindow,
+    offWindowMeanMs: offWindow > 0 ? offWindowSumMs / offWindow : null,
   };
 }
