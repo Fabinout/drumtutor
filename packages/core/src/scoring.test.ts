@@ -98,7 +98,11 @@ describe("matchHits", () => {
       expect(result.extras).toHaveLength(0);
     }
     // Au-delà de 70 ms : raté + coup en trop.
-    const missed = matchHits([note("snare", 1000)], [hit("snare", 1071)]);
+    // (une grosse caisse plus loin garde le coup dans la durée de l'exercice)
+    const missed = matchHits(
+      [note("snare", 1000), note("kick", 3000)],
+      [hit("snare", 1071), hit("kick", 3000)],
+    );
     expect(missed.notes[0].status).toBe("miss");
     expect(missed.notes[0].hit).toBeUndefined();
     expect(missed.notes[0].deltaMs).toBeUndefined();
@@ -114,8 +118,8 @@ describe("matchHits", () => {
   });
 
   it("compte un coup en trop sur le même pad", () => {
-    const expected = [note("snare", 500)];
-    const result = matchHits(expected, [hit("snare", 500), hit("snare", 1500)]);
+    const expected = [note("snare", 500), note("snare", 2500)];
+    const result = matchHits(expected, [hit("snare", 500), hit("snare", 1500), hit("snare", 2500)]);
     expect(result.notes[0].status).toBe("perfect");
     expect(result.extras).toEqual([hit("snare", 1500)]);
   });
@@ -373,11 +377,11 @@ describe("computeStats", () => {
   });
 
   it("ne descend jamais sous 0 et gère une prise vide", () => {
-    const expected = [note("snare", 0)];
+    const expected = [note("snare", 0), note("snare", 1000)];
     const manyExtras = Array.from({ length: 10 }, (_, i) => hit("kick", i * 100));
     const stats = computeStats(matchHits(expected, manyExtras));
     expect(stats.score).toBe(0);
-    expect(stats.miss).toBe(1);
+    expect(stats.miss).toBe(2);
     expect(stats.extras).toBe(10);
     expect(stats.meanOffsetMs).toBeNull();
     expect(stats.stdMs).toBeNull();
@@ -463,5 +467,32 @@ describe("matchHits : notes simultanées", () => {
     const r = matchHits(expected, [hit("snare", 30), hit("snare", 510)]);
     expect(r.notes[0].status === "good" || r.notes[1].status === "good").toBe(true);
     expect(r.notes[2].status).toBe("perfect");
+  });
+});
+
+describe("coups hors de l'exercice", () => {
+  it("ne compte pas en trop le « 1 » joué après la dernière mesure", () => {
+    // Prise réelle (100 BPM) : dernière charleston à 9300 ms, puis grosse caisse
+    // et charleston sur le 1 suivant (≈ 9500) et une charleston de plus.
+    const expected = [note("kick", 8400), note("hihat", 9000), note("hihat", 9300)];
+    const hits = [
+      hit("kick", 8390),
+      hit("hihat", 9005),
+      hit("hihat", 9290),
+      hit("hihat", 9494),
+      hit("kick", 9498),
+      hit("hihat", 9783),
+    ];
+    const result = matchHits(expected, hits);
+    expect(result.extras).toEqual([]);
+    expect(result.outside.map((h) => h.timeMs)).toEqual([9494, 9498, 9783]);
+    expect(computeStats(result).extras).toBe(0);
+  });
+
+  it("garde en trop un coup non apparié pendant l'exercice et ignore l'anticipation", () => {
+    const expected = [note("snare", 1000), note("snare", 2000)];
+    const result = matchHits(expected, [hit("snare", 500), hit("snare", 1000), hit("snare", 1500), hit("snare", 2000)]);
+    expect(result.outside.map((h) => h.timeMs)).toEqual([500]);
+    expect(result.extras.map((h) => h.timeMs)).toEqual([1500]);
   });
 });

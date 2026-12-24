@@ -114,3 +114,17 @@ describe("barDurationSec", () => {
     expect(barDurationSec({ ...base, bpm: 90, beatsPerBar: 3 })).toBeCloseTo(2, 12);
   });
 });
+
+describe("totalBars", () => {
+  it("arrête les clics après la dernière mesure jouée (décompte non compté)", () => {
+    const config: MetronomeConfig = { ...base, countInBars: 1, totalBars: 2 };
+    const clicks = clicksInWindow(config, 0, 0, 100);
+    // 1 mesure de décompte + 2 mesures = 12 noires, la dernière à 5,5 s.
+    expect(clicks).toHaveLength(12);
+    expect(clicks.at(-1)?.barIndex).toBe(1);
+  });
+
+  it("refuse un totalBars invalide", () => {
+    expect(() => clicksInWindow({ ...base, totalBars: 0 }, 0, 0, 1)).toThrow(/totalBars/);
+  });
+});

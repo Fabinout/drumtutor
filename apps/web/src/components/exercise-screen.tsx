@@ -22,7 +22,9 @@ import {
   type ExerciseProgress,
   type ExpectedNote,
   type FeedbackPhase,
+  type Articulation,
   type MatchResult,
+  type PadId,
   type MetronomeConfig,
   type NextStep,
   type NoteStatus,
@@ -37,7 +39,7 @@ import { Metronome } from "../engine/metronome.ts";
 import { midiHub } from "../engine/midi-hub.ts";
 import { loadCalibration, type SavedCalibration } from "../engine/calibration-store.ts";
 import { useInputMode } from "../engine/input-mode.ts";
-import { keysForPad } from "../engine/keyboard-kit.ts";
+import { legendEntriesFor } from "../engine/keyboard-kit.ts";
 import { useKeyLabels } from "../engine/use-key-labels.ts";
 import { KeyCap } from "./key-cap.tsx";
 import { useScoreCursor } from "./score-cursor.tsx";
@@ -175,6 +177,36 @@ function timingSentence(stats: TakeStats, timing: TimingDescription): string {
   const offMs = Math.round(off.meanOffsetMs);
   const offText = offMs > 0 ? `en retard de ${offMs} ms` : `en avance de ${-offMs} ms`;
   return `${label} ${offText}. Ensemble : ${overall.charAt(0).toLowerCase()}${overall.slice(1)}`;
+}
+
+const ARTICULATION_NAMES: Partial<Record<Articulation, string>> = {
+  closed: "fermée",
+  open: "ouverte",
+  pedal: "au pied",
+  bell: "à la cloche",
+  rim: "en rimshot",
+  edge: "sur le bord",
+  hit: "normalement",
+};
+
+/** Erreur d'articulation la plus fréquente (ex. charleston ouverte au lieu de fermée), ou null. */
+function articulationSentence(result: MatchResult): string | null {
+  const counts = new Map<string, { pad: PadId; played: Articulation; expected: Articulation; n: number }>();
+  for (const r of result.notes) {
+    if (!r.hit || r.articulationOk !== false) continue;
+    const key = `${r.note.pad}:${r.hit.articulation}:${r.note.articulation}`;
+    const entry = counts.get(key) ?? { pad: r.note.pad, played: r.hit.articulation, expected: r.note.articulation, n: 0 };
+    entry.n++;
+    counts.set(key, entry);
+  }
+  let worst: { pad: PadId; played: Articulation; expected: Articulation; n: number } | null = null;
+  for (const entry of counts.values()) if (!worst || entry.n > worst.n) worst = entry;
+  if (!worst) return null;
+  const label = TD4_PADS.find((p) => p.id === worst.pad)?.label ?? worst.pad;
+  const played = ARTICULATION_NAMES[worst.played] ?? worst.played;
+  const expected = ARTICULATION_NAMES[worst.expected] ?? worst.expected;
+  const times = worst.n === 1 ? "1 fois" : `${worst.n} fois`;
+  return `${label} jouée ${played} au lieu de ${expected} (${times}).`;
 }
 
 function biasLabel(bias: "pousse" | "traîne" | "centré"): string {
@@ -576,6 +608,8 @@ export function ExerciseScreen() {
       countInBars: 1,
       playBars: 1,
       muteBars: 0,
+      // Plus de clic après la dernière mesure : sinon on rejoue le « 1 » suivant par réflexe.
+      totalBars: barsPerLoop * reps,
     };
 
     setPhase("running");
@@ -748,8 +782,7 @@ export function ExerciseScreen() {
         drumTex({ tempo: exercise.tempo.start, body: exercise.body }),
       );
       const notes = extractDrumNotes(score, { bpm: exercise.tempo.start, loops: 1 });
-      const used = new Set(notes.map((note) => note.pad));
-      return TD4_PADS.filter((pad) => used.has(pad.id));
+      return legendEntriesFor(notes);
     } catch {
       return [];
     }
@@ -925,14 +958,14 @@ export function ExerciseScreen() {
 
       {inputMode === "clavier" && legendPads.length > 0 && (
         <section class="px-4 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-[var(--color-border)] text-xs text-[var(--color-text-dim)]">
-          {legendPads.map((pad) => (
-            <span key={pad.id} class="inline-flex items-center gap-1.5">
+          {legendPads.map((entry) => (
+            <span key={entry.key} class="inline-flex items-center gap-1.5">
               <span class="inline-flex items-center gap-1">
-                {keysForPad(pad.id).map((code) => (
+                {entry.codes.map((code) => (
                   <KeyCap key={code} label={keyLabels.get(code) ?? code} />
                 ))}
               </span>
-              {pad.label}
+              {entry.label}
             </span>
           ))}
           <span>Maj = accent</span>
@@ -1151,6 +1184,9 @@ export function ExerciseScreen() {
                 <p class="text-sm">
                   {timingSentence(stats, timing)}. Régularité :{" "}
                   <span class="tabular-nums">{formatMs(stats.stdMs)}</span>.
+                  {articulationSentence(result) !== null && (
+                    <span class="block text-[var(--color-orange)]">{articulationSentence(result)}</span>
+                  )}
                 </p>
               </div>
 

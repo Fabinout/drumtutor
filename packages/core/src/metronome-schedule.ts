@@ -15,6 +15,11 @@ export interface MetronomeConfig {
   playBars: number;
   /** 0 => toujours audible. */
   muteBars: number;
+  /**
+   * Nombre de mesures jouées après le décompte ; aucun clic au-delà.
+   * Absent => le métronome tourne sans fin.
+   */
+  totalBars?: number;
 }
 
 export interface Click {
@@ -53,6 +58,10 @@ export function validateMetronomeConfig(config: MetronomeConfig): void {
   }
   if (!Number.isInteger(muteBars) || muteBars < 0) {
     throw new Error(`muteBars doit être un entier >= 0 (reçu ${muteBars}).`);
+  }
+  const { totalBars } = config;
+  if (totalBars !== undefined && (!Number.isInteger(totalBars) || totalBars < 1)) {
+    throw new Error(`totalBars doit être un entier >= 1 (reçu ${totalBars}).`);
   }
   if (playBars === 0 && muteBars === 0) {
     throw new Error("playBars et muteBars ne peuvent pas être tous les deux nuls.");
@@ -105,6 +114,7 @@ export function clicksInWindow(
     if (timeSec < fromSec - EPS_SEC) continue;
 
     const barIndex = Math.floor(index / subsPerBar) - countInBars;
+    if (config.totalBars !== undefined && barIndex >= config.totalBars) break;
     const localSub = index % subsPerBar;
     const beat = Math.floor(localSub / subdivision);
     const sub = localSub % subdivision;

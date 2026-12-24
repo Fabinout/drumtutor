@@ -4,7 +4,14 @@
  * chemin que le vrai kit : scoring, calibration, test de la batterie) et joue
  * le son de batterie correspondant.
  */
-import { KEYBOARD_KIT, KEYBOARD_VELOCITY, keyboardKeyFor, type PadId } from "@laurent/core";
+import {
+  KEYBOARD_KIT,
+  KEYBOARD_VELOCITY,
+  TD4_PADS,
+  keyboardKeyFor,
+  type Articulation,
+  type PadId,
+} from "@laurent/core";
 import { AudioEngine } from "./audio-engine.ts";
 import { midiHub } from "./midi-hub.ts";
 import { getInputMode, subscribeInputMode } from "./input-mode.ts";
@@ -75,4 +82,43 @@ export function startKeyboardKit(): void {
 /** Touches associées à un pad, dans l'ordre de la disposition. */
 export function keysForPad(pad: PadId): readonly string[] {
   return KEYBOARD_KIT.filter((key) => key.pad === pad).map((key) => key.code);
+}
+
+export interface LegendEntry {
+  key: string;
+  codes: readonly string[];
+  label: string;
+}
+
+/** Nom d'une articulation quand elle doit être distinguée (charleston, cloche). */
+const ARTICULATION_LABELS: Partial<Record<Articulation, string>> = {
+  closed: "fermée",
+  open: "ouverte",
+  pedal: "au pied",
+  bell: "cloche",
+};
+
+/**
+ * Légende du mode clavier : une entrée par couple pad + articulation utilisé
+ * par l'exercice (ex. « J Charleston fermée » seule pour un groove en
+ * charleston fermée), pour ne pas laisser croire que K ou S conviennent aussi.
+ */
+export function legendEntriesFor(
+  notes: readonly { pad: PadId; articulation: Articulation }[],
+): LegendEntry[] {
+  const used = new Set(notes.map((n) => `${n.pad}:${n.articulation}`));
+  const entries: LegendEntry[] = [];
+  for (const pad of TD4_PADS) {
+    const keys = KEYBOARD_KIT.filter((k) => k.pad === pad.id && used.has(`${k.pad}:${k.articulation}`));
+    const articulations = [...new Set(keys.map((k) => k.articulation))];
+    for (const articulation of articulations) {
+      const suffix = ARTICULATION_LABELS[articulation];
+      entries.push({
+        key: `${pad.id}:${articulation}`,
+        codes: keys.filter((k) => k.articulation === articulation).map((k) => k.code),
+        label: suffix ? `${pad.label} ${suffix}` : pad.label,
+      });
+    }
+  }
+  return entries;
 }

@@ -45,8 +45,14 @@ export interface NoteResult {
 export interface MatchResult {
   /** Dans le même ordre que `expected`. */
   notes: NoteResult[];
-  /** Coups joués non appariés, triés par timeMs. */
+  /** Coups joués non appariés pendant l'exercice, triés par timeMs. */
   extras: PlayedHit[];
+  /**
+   * Coups non appariés joués hors de l'exercice (avant la première note ou
+   * après la dernière, au-delà de la fenêtre « ok ») : ex. le « 1 » de la mesure
+   * suivante joué par réflexe. Ils ne sont pas comptés comme coups en trop.
+   */
+  outside: PlayedHit[];
 }
 
 /** Tolérance sur les comparaisons de coûts en virgule flottante. */
@@ -256,8 +262,22 @@ export function matchHits(
     });
   }
 
-  extras.sort((a, b) => a.timeMs - b.timeMs);
-  return { notes: results, extras };
+  // Les coups non appariés hors de la durée de l'exercice ne sont pas « en trop ».
+  let firstMs = Infinity;
+  let lastMs = -Infinity;
+  for (const note of expected) {
+    firstMs = Math.min(firstMs, note.timeMs);
+    lastMs = Math.max(lastMs, note.timeMs);
+  }
+  const inside: PlayedHit[] = [];
+  const outside: PlayedHit[] = [];
+  for (const hit of extras) {
+    const out = hit.timeMs < firstMs - windows.okMs || hit.timeMs > lastMs + windows.okMs;
+    (out ? outside : inside).push(hit);
+  }
+  inside.sort((a, b) => a.timeMs - b.timeMs);
+  outside.sort((a, b) => a.timeMs - b.timeMs);
+  return { notes: results, extras: inside, outside };
 }
 
 export interface PadStats {
