@@ -105,6 +105,18 @@ export function applyTake(
     };
   }
 
+  // Prise jouée à un autre tempo que le tempo de travail : tempo libre, la
+  // progression n'avance ni ne recule.
+  if (take.bpm !== progress.currentBpm) {
+    return {
+      progress: next,
+      decision: {
+        kind: "repeat",
+        reason: `tempo libre à ${take.bpm} BPM : la progression reste à ${progress.currentBpm} BPM.`,
+      },
+    };
+  }
+
   // La prise doit être faite dans le mode de retour attendu par la phase.
   const expectedMode = feedbackModeFor(next.phase);
   if (take.mode !== expectedMode) {

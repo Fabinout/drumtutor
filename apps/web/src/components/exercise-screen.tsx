@@ -40,6 +40,7 @@ import { useInputMode } from "../engine/input-mode.ts";
 import { keysForPad } from "../engine/keyboard-kit.ts";
 import { useKeyLabels } from "../engine/use-key-labels.ts";
 import { KeyCap } from "./key-cap.tsx";
+import { useScoreCursor } from "./score-cursor.tsx";
 import { hrefTo, useHashParams } from "../routing.ts";
 import { loadSpeakPref, saveSpeakPref, speakText } from "../utils/speech.ts";
 
@@ -387,6 +388,10 @@ export function ExerciseScreen() {
         if (takeTokenRef.current !== token) return;
         setProgress(response.progress);
         setDecision(response.decision);
+        // Seul un changement de tempo décidé par la progression déplace le curseur.
+        if (response.decision.kind === "tempoUp" || response.decision.kind === "tempoDown") {
+          setBpm(response.decision.bpm);
+        }
         setLastTakeId(response.id);
         setRecording(false);
       })
@@ -593,8 +598,8 @@ export function ExerciseScreen() {
   };
 
   const nextTake = () => {
-    const nextBpm = progress?.currentBpm ?? bpm;
-    void start({ bpm: nextBpm });
+    // Relance au tempo du curseur (tempo libre s'il diffère du tempo de travail).
+    void start();
   };
 
   /** Demande un conseil au coach pour la dernière prise enregistrée. */
@@ -656,6 +661,9 @@ export function ExerciseScreen() {
     };
   }, []);
 
+  // Curseur de lecture : suit le temps joué sur la partition pendant la prise.
+  const cursorRef = useScoreCursor({ apiRef, sessionRef, running });
+
   // (Re)charge la partition à chaque changement d'exercice.
   useEffect(() => {
     clearNoteColors(true);
@@ -709,7 +717,7 @@ export function ExerciseScreen() {
     if (!next || next.id === exerciseId) return;
     if (running) stop();
     setExerciseId(next.id);
-    setBpm(next.tempo.start);
+    // Le tempo est fixé par l'effet de chargement de la progression.
   }, [idParam, byId]);
 
   // Écoute l'état MIDI (erreur ou aucune entrée) pour proposer le mode clavier.
@@ -779,6 +787,7 @@ export function ExerciseScreen() {
     }
   }
   const afterTake = phase === "done";
+  const tempoLibre = progress !== null && bpm !== progress.currentBpm;
   const noBattery =
     midiStatus.checked && (midiStatus.error !== null || midiStatus.inputs.length === 0);
 
@@ -844,23 +853,40 @@ export function ExerciseScreen() {
 
       <section class="px-4 py-2 border-b border-[var(--color-border)]">
         <div class="flex flex-wrap items-center gap-6">
-          <label class="flex items-center gap-2 text-sm">
-            <span class="text-[var(--color-text-dim)]">Tempo</span>
-            <input
-              type="range"
-              min={40}
-              max={240}
-              step={1}
-              value={bpm}
-              disabled={running}
-              onInput={(e) => setBpm(Number(e.currentTarget.value))}
-              class="w-48 disabled:opacity-50"
-            />
-            <span class="font-bold tabular-nums w-20">{bpm} BPM</span>
+          <div class="flex items-center gap-2 text-sm">
+            <label class="flex items-center gap-2">
+              <span class="text-[var(--color-text-dim)]">Tempo</span>
+              <input
+                type="range"
+                min={40}
+                max={240}
+                step={1}
+                value={bpm}
+                disabled={running}
+                onInput={(e) => setBpm(Number(e.currentTarget.value))}
+                class="w-48 disabled:opacity-50"
+              />
+            </label>
+            <span
+              class="font-bold tabular-nums w-20"
+              title={tempoLibre ? "Ce tempo ne compte pas pour la progression" : undefined}
+            >
+              {bpm} BPM
+            </span>
             <span class="text-xs text-[var(--color-text-dim)] tabular-nums">
               cible {exercise.tempo.target}
             </span>
-          </label>
+            {tempoLibre && progress && (
+              <button
+                type="button"
+                disabled={running}
+                onClick={() => setBpm(progress.currentBpm)}
+                class="text-xs text-[var(--color-text-dim)] underline whitespace-nowrap disabled:opacity-50"
+              >
+                Revenir à {progress.currentBpm} BPM
+              </button>
+            )}
+          </div>
 
           <label class="flex items-center gap-2 text-sm">
             <span class="text-[var(--color-text-dim)]">Répétitions</span>
@@ -940,7 +966,15 @@ export function ExerciseScreen() {
 
       {/* alphaTab dessine une partition sur fond clair */}
       <section class="overflow-auto bg-white text-black">
-        <div ref={host} />
+        <div class="relative">
+          <div ref={host} />
+          <div
+            ref={cursorRef}
+            aria-hidden="true"
+            class="absolute left-0 top-0 z-10 w-[2px] pointer-events-none"
+            style={{ display: "none", background: "var(--color-accent)", opacity: 0.7 }}
+          />
+        </div>
       </section>
 
       {/* Zone des résultats : hauteur minimale réservée pour éviter tout décalage. */}

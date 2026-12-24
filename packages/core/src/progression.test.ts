@@ -309,13 +309,40 @@ describe("mode de prise et tempo", () => {
     expect(r2.progress.takes).toBe(progress.takes + 1);
   });
 
-  it("une prise à un autre tempo compte pour le tempo courant", () => {
+  it("une prise réussie à un autre tempo ne fait pas avancer la progression", () => {
     const ex = makeExercise();
-    let progress = initialProgress(ex);
+    const progress = initialProgress(ex);
     const r = play(ex, progress, take(ex, 120, 90));
+    expect(r.decision).toEqual({
+      kind: "repeat",
+      reason: "tempo libre à 120 BPM : la progression reste à 80 BPM.",
+    });
     expect(r.progress.takes).toBe(1);
-    expect(r.progress.passStreak).toBe(1);
+    expect(r.progress.lastDateIso).not.toBeNull();
     expect(r.progress.currentBpm).toBe(80);
+    expect(r.progress.phase).toBe("discovery");
+    expect(r.progress.passStreak).toBe(0);
+    expect(r.progress.failStreak).toBe(0);
+    expect(r.progress.bestBpm).toBeNull();
+  });
+
+  it("une prise ratée à un autre tempo n'incrémente pas failStreak", () => {
+    const ex = makeExercise();
+    const progress: ExerciseProgress = {
+      ...initialProgress(ex),
+      passStreak: 1,
+      failStreak: 1,
+    };
+    const r = play(ex, progress, take(ex, 70, 30));
+    expect(r.decision).toEqual({
+      kind: "repeat",
+      reason: "tempo libre à 70 BPM : la progression reste à 80 BPM.",
+    });
+    expect(r.progress.takes).toBe(progress.takes + 1);
+    expect(r.progress.passStreak).toBe(1);
+    expect(r.progress.failStreak).toBe(1);
+    expect(r.progress.currentBpm).toBe(80);
+    expect(r.progress.phase).toBe("discovery");
   });
 
   it("n'altère pas l'objet progress passé en entrée", () => {
@@ -374,8 +401,8 @@ describe("progression : cas limites", () => {
     id: "t", title: "t", category: "groove", level: 1, focus: "", body: "(K H).4 H.4 (S H).4 H.4 |",
     tempo: { start: 80, target: 100, stepUp: 10, stepDown: 5 }, pass: { minScore: 85, consecutive: 2 }, tags: [],
   } satisfies Exercise;
-  const take = (mode: "direct" | "blind", score: number, i: number): TakeRecord => ({
-    exerciseId: "t", dateIso: `2026-12-22T10:00:${String(i).padStart(2, "0")}Z`, bpm: 80, mode, score,
+  const take = (mode: "direct" | "blind", score: number, i: number, bpm = 80): TakeRecord => ({
+    exerciseId: "t", dateIso: `2026-12-22T10:00:${String(i).padStart(2, "0")}Z`, bpm, mode, score,
     hitRate: 1, meanOffsetMs: 0, stdMs: 5, driftMsPerBar: 0,
   });
 
@@ -389,7 +416,7 @@ describe("progression : cas limites", () => {
   it("au tempo plancher, trois échecs ne prétendent pas baisser le tempo", () => {
     let p = { ...initialProgress(ex), currentBpm: 48 }; // plancher = 60 % de 80 = 48
     let d;
-    for (let i = 0; i < 3; i++) ({ progress: p, decision: d } = applyTake(ex, p, take("direct", 20, i)));
+    for (let i = 0; i < 3; i++) ({ progress: p, decision: d } = applyTake(ex, p, take("direct", 20, i, 48)));
     expect(d!.kind).toBe("repeat");
     expect(p.currentBpm).toBe(48);
   });
