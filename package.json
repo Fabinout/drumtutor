@@ -8,7 +8,7 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "concurrently -n web,server -c cyan,magenta \"npm run dev -w apps/web\" \"npm run dev -w apps/server\"",
+    "dev": "concurrently -n web,server,um1 -c cyan,magenta,yellow \"npm run dev -w apps/web\" \"npm run dev -w apps/server\" \"sh tools/um1-bridge/run.sh\"",
     "build": "npm run build -w apps/web && npm run typecheck -w apps/server",
     "test": "npm test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present"

@@ -2,7 +2,7 @@
  * Accès Web MIDI partagé : un seul `requestMIDIAccess`, toutes les entrées
  * écoutées, ré-abonnement automatique sur `statechange`.
  */
-import { parseMidiMessage, type MidiEvent } from "@laurent/core";
+import { createCrosstalkFilter, parseMidiMessage, type MidiEvent } from "@laurent/core";
 
 type MidiListener = (event: MidiEvent, deviceName: string) => void;
 type DevicesListener = () => void;
@@ -14,6 +14,14 @@ class MidiHub {
   private readonly devicesListeners = new Set<DevicesListener>();
   private names: string[] = [];
   private _error: string | null = null;
+  /** Ignore les coups fantômes (diaphonie entre pads) du vrai kit. */
+  private readonly crosstalk = createCrosstalkFilter();
+  private _ghostCount = 0;
+
+  /** Nombre de coups fantômes ignorés depuis le chargement de la page. */
+  get ghostCount(): number {
+    return this._ghostCount;
+  }
 
   get inputNames(): string[] {
     return [...this.names];
@@ -104,6 +112,10 @@ class MidiHub {
     if (!e.data) return;
     const event = parseMidiMessage(e.data, e.timeStamp);
     if (!event) return;
+    if (event.type === "noteon" && !this.crosstalk(event.time, event.velocity)) {
+      this._ghostCount++;
+      return;
+    }
     for (const listener of [...this.listeners]) listener(event, deviceName);
   }
 }

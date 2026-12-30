@@ -13,3 +13,4 @@ export * from "./exercise.ts";
 export * from "./templates.ts";
 export * from "./progression.ts";
 export * from "./coach-protocol.ts";
+export * from "./crosstalk.ts";

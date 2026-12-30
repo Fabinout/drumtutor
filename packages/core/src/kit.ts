@@ -36,6 +36,8 @@ export interface PadDef {
   defaultLimb: Limb;
   /** Notes MIDI envoyées par le TD-4 pour ce pad, par articulation. */
   notes: Partial<Record<Articulation, number>>;
+  /** Autres notes reçues pour un coup normal (« hit ») sur ce pad, selon le réglage du module. */
+  aliases?: readonly number[];
 }
 
 export const TD4_PADS: readonly PadDef[] = [
@@ -49,7 +51,8 @@ export const TD4_PADS: readonly PadDef[] = [
   },
   { id: "tom1", label: "Tom 1", defaultLimb: "RH", notes: { hit: 48, rim: 50 } },
   { id: "tom2", label: "Tom 2", defaultLimb: "RH", notes: { hit: 45, rim: 47 } },
-  { id: "tom3", label: "Tom basse", defaultLimb: "RH", notes: { hit: 43, rim: 58 } },
+  // Le TD-4 de l'utilisateur envoie 41 (entrée Tom 3, pad une zone) : mesuré le 30/12/2026.
+  { id: "tom3", label: "Tom basse", defaultLimb: "RH", notes: { hit: 43, rim: 58 }, aliases: [41] },
   { id: "crash", label: "Crash", defaultLimb: "RH", notes: { hit: 49, edge: 55 } },
   { id: "ride", label: "Ride", defaultLimb: "RH", notes: { hit: 51, edge: 59, bell: 53 } },
 ];
@@ -68,6 +71,9 @@ export function buildNoteMap(pads: readonly PadDef[] = TD4_PADS): Map<number, Pa
   for (const pad of pads) {
     for (const [articulation, note] of Object.entries(pad.notes)) {
       if (note !== undefined) map.set(note, { pad: pad.id, articulation: articulation as Articulation });
+    }
+    for (const note of pad.aliases ?? []) {
+      if (!map.has(note)) map.set(note, { pad: pad.id, articulation: "hit" });
     }
   }
   return map;

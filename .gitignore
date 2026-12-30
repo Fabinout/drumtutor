@@ -34,3 +34,6 @@ apps/web/public/soundfont/
 *.sqlite
 .env
 apps/server/data/
+
+# Pont UM-1 compilé localement
+tools/um1-bridge/um1-bridge

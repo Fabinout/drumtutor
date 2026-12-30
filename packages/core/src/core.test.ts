@@ -28,13 +28,16 @@ describe("parseMidiMessage", () => {
 
 describe("kit TD-4", () => {
   it("n'a pas deux pads sur la même note", () => {
-    const notes = TD4_PADS.flatMap((p) => Object.values(p.notes));
+    const notes = TD4_PADS.flatMap((p) => [...Object.values(p.notes), ...(p.aliases ?? [])]);
     expect(new Set(notes).size).toBe(notes.length);
     expect(buildNoteMap().size).toBe(notes.length);
   });
   it("identifie les pads frappés", () => {
     expect(padForInputNote(46)).toEqual({ pad: "hihat", articulation: "open" });
     expect(padForInputNote(60)).toBeUndefined();
+    // Tom basse du TD-4 réel : note 41 (pad une zone), en plus de 43.
+    expect(padForInputNote(41)).toEqual({ pad: "tom3", articulation: "hit" });
+    expect(padForInputNote(43)).toEqual({ pad: "tom3", articulation: "hit" });
   });
   it("ramène les cymbales d'un fichier GP sur le crash ou la ride", () => {
     expect(padForScoreNote(52)?.pad).toBe("crash"); // China

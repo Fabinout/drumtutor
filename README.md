@@ -43,3 +43,12 @@ packages/core   logique pure et testée : kit TD-4, décodage MIDI, alphaTex, (b
 - Forké de [backmeupplz/drumtutor](https://github.com/backmeupplz/drumtutor) (annoncé sous licence MIT dans son README).
 - Rendu et lecture des partitions : [alphaTab](https://github.com/CoderLine/alphaTab) (MPL-2.0).
 - Idées de métriques et de profil de kit : [bitmat-ch/drum.trainer](https://github.com/bitmat-ch/drum.trainer) (MIT).
+
+## Interface MIDI Roland/Edirol UM-1 (macOS)
+
+Le pilote Roland de l'UM-1 ne se charge plus depuis macOS 11 (signature obsolète).
+`tools/um1-bridge` est un pont en espace utilisateur : il lit l'interface en USB et
+la republie sur une entrée MIDI virtuelle « UM-1 (Laurent) », visible par Chrome.
+`npm run dev` le compile (outils Xcode en ligne de commande requis) et le lance
+automatiquement ; il attend si l'interface n'est pas branchée.
+Capture de test : `tools/um1-bridge/um1-bridge --dump 10` (avec le pont arrêté).
