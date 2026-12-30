@@ -5,6 +5,7 @@ import { ExerciseScreen } from "./components/exercise-screen.tsx";
 import { HistoryScreen } from "./components/history-screen.tsx";
 import { LibraryScreen } from "./components/library-screen.tsx";
 import { SettingsScreen } from "./components/settings-screen.tsx";
+import { SongsScreen } from "./components/songs-screen.tsx";
 import { useInputMode, type InputMode } from "./engine/input-mode.ts";
 import { startKeyboardKit } from "./engine/keyboard-kit.ts";
 
@@ -13,6 +14,7 @@ export { hrefTo, useHashParams } from "./routing.ts";
 const ROUTES = [
   { hash: "#/bibliotheque", label: "Bibliothèque", view: LibraryScreen },
   { hash: "#/exercice", label: "Exercice", view: ExerciseScreen },
+  { hash: "#/morceaux", label: "Morceaux", view: SongsScreen },
   { hash: "#/coach", label: "Coach", view: CoachScreen },
   { hash: "#/historique", label: "Historique", view: HistoryScreen },
   { hash: "#/reglages", label: "Réglages", view: SettingsScreen },

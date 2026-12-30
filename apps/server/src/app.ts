@@ -34,6 +34,11 @@ import type { CoachConfig, CoachProviderName } from "./db.ts";
 import { Coach } from "./coach/coach.ts";
 import { createProvider } from "./coach/llm.ts";
 import type { LlmProvider } from "./coach/llm.ts";
+import { createReadStream } from "node:fs";
+import { SongLibrary } from "./songs.ts";
+
+/** Dossier des tablatures par défaut : la clé USB « Untitled » de l'utilisateur. */
+export const DEFAULT_SONGS_DIR = "/Volumes/Untitled/Tablatures";
 
 const VERSION = "0.1.0";
 
@@ -272,6 +277,8 @@ export interface BuildAppOptions {
   env?: NodeJS.ProcessEnv;
   /** Fabrique de fournisseur LLM (injectée dans les tests). */
   providerFactory?: (cfg: CoachConfig) => LlmProvider;
+  /** Dossier de la bibliothèque Guitar Pro (sinon LAURENT_SONGS_DIR ou la clé USB). */
+  songsDir?: string;
 }
 
 /** Construit l'application Fastify branchée sur la base SQLite donnée. */
@@ -358,6 +365,8 @@ export function buildApp(opts: BuildAppOptions): FastifyInstance {
     }
   }
 
+  const songs = new SongLibrary(opts.songsDir ?? env.LAURENT_SONGS_DIR ?? DEFAULT_SONGS_DIR);
+
   const app = Fastify({ logger: opts.logger ?? false });
 
   app.addHook("onClose", async () => {
@@ -367,6 +376,50 @@ export function buildApp(opts: BuildAppOptions): FastifyInstance {
   app.get("/api/health", async () => ({ ok: true, version: VERSION }));
 
   app.get("/api/kit", async () => ({ pads: TD4_PADS }));
+
+  // --- Bibliothèque de morceaux Guitar Pro -------------------------------
+
+  app.get<{ Querystring: { q?: string; limit?: number; offset?: number; rescan?: string } }>(
+    "/api/songs",
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          properties: {
+            q: { type: "string", maxLength: 200 },
+            limit: { type: "integer", minimum: 1, maximum: 200, default: 50 },
+            offset: { type: "integer", minimum: 0, default: 0 },
+            rescan: { type: "string" },
+          },
+        },
+      },
+    },
+    async (req) => {
+      const available = await songs.available();
+      if (req.query.rescan !== undefined || (available && songs.count === 0)) await songs.scan();
+      else await songs.ensureScanned();
+      const result = songs.search(req.query.q ?? "", req.query.limit ?? 50, req.query.offset ?? 0);
+      return { dir: songs.rootDir, available, count: songs.count, ...result };
+    },
+  );
+
+  app.get<{ Querystring: { path: string } }>(
+    "/api/songs/file",
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          required: ["path"],
+          properties: { path: { type: "string", minLength: 1, maxLength: 1000 } },
+        },
+      },
+    },
+    async (req, reply) => {
+      const file = await songs.resolveFile(req.query.path);
+      if (file === null) return reply.code(404).send({ error: "morceau introuvable" });
+      return reply.type("application/octet-stream").send(createReadStream(file));
+    },
+  );
 
   app.get("/api/exercises", async () => ({ exercises }));
 

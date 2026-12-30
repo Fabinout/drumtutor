@@ -205,3 +205,55 @@ export function coachGenerate(opts: { request: string }): Promise<Exercise> {
 export function coachDebrief(opts: { sinceIso: string }): Promise<Debrief> {
   return postJson<Debrief>("/api/coach/debrief", opts);
 }
+
+/** Morceau de la bibliothèque Guitar Pro (déduit du nom de fichier). */
+export interface SongEntry {
+  path: string;
+  artist: string;
+  title: string;
+  format: string;
+}
+
+/** Réponse de GET /api/songs. */
+export interface SongSearchResponse {
+  /** Dossier de la bibliothèque sur le Mac. */
+  dir: string;
+  /** Le dossier est-il accessible (clé USB branchée) ? */
+  available: boolean;
+  /** Nombre total de morceaux indexés. */
+  count: number;
+  /** Nombre de morceaux correspondant à la recherche. */
+  total: number;
+  songs: SongEntry[];
+}
+
+/** Recherche dans la bibliothèque de morceaux. */
+export async function searchSongs(
+  q: string,
+  opts?: { limit?: number; offset?: number; rescan?: boolean },
+): Promise<SongSearchResponse> {
+  const params = new URLSearchParams({ q });
+  if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
+  if (opts?.offset !== undefined) params.set("offset", String(opts.offset));
+  if (opts?.rescan) params.set("rescan", "1");
+  return request<SongSearchResponse>(`/api/songs?${params.toString()}`);
+}
+
+/** Contenu binaire d'un fichier Guitar Pro de la bibliothèque. */
+export async function fetchSongFile(path: string): Promise<Uint8Array> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/songs/file?${new URLSearchParams({ path }).toString()}`);
+  } catch {
+    throw new ApiError(UNREACHABLE_MESSAGE, null);
+  }
+  if (!response.ok) {
+    throw new ApiError(
+      response.status === 404
+        ? "Morceau introuvable : la clé USB est-elle branchée ?"
+        : `Erreur du serveur local (${response.status}).`,
+      response.status,
+    );
+  }
+  return new Uint8Array(await response.arrayBuffer());
+}
