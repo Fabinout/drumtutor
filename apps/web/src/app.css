@@ -35,3 +35,23 @@ body {
   to { background: var(--color-surface); }
 }
 .pad-flash { animation: pad-flash 400ms ease-out; }
+
+/* Curseurs du lecteur alphaTab (écran Morceaux) : invisibles sans style. */
+.at-cursor-bar {
+  /* Mesure en cours */
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+.at-cursor-beat {
+  /* Ligne de lecture */
+  background: var(--color-accent);
+  width: 3px;
+}
+.at-selection div {
+  /* Passage sélectionné pour la boucle */
+  background: color-mix(in srgb, var(--color-blue) 22%, transparent);
+}
+.at-highlight * {
+  /* Notes en cours de lecture */
+  fill: var(--color-accent);
+  stroke: var(--color-accent);
+}
