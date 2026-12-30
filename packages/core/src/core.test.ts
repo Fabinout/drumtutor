@@ -38,6 +38,7 @@ describe("kit TD-4", () => {
     // Tom basse du TD-4 réel : note 41 (pad une zone), en plus de 43.
     expect(padForInputNote(41)).toEqual({ pad: "tom3", articulation: "hit" });
     expect(padForInputNote(43)).toEqual({ pad: "tom3", articulation: "hit" });
+    expect(padForInputNote(57)).toEqual({ pad: "ride", articulation: "hit" });
   });
   it("ramène les cymbales d'un fichier GP sur le crash ou la ride", () => {
     expect(padForScoreNote(52)?.pad).toBe("crash"); // China

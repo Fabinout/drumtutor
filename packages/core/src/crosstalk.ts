@@ -35,3 +35,22 @@ export function createCrosstalkFilter(options: CrosstalkOptions = DEFAULT_CROSST
     return !ghost;
   };
 }
+
+/** Fenêtre (ms) en dessous de laquelle deux coups sur le même pad sont un double déclenchement. */
+export const RETRIGGER_WINDOW_MS = 35;
+
+/**
+ * Filtre anti-double déclenchement : un capteur de pad envoie parfois deux notes
+ * pour un seul coup, à 10-25 ms d'écart (mesuré sur la ride et le crash du TD-4).
+ * Appelé avec une clé de pad pour chaque note on, il renvoie false pour un second
+ * coup trop rapproché sur le même pad. Le premier coup (bon horodatage) est gardé.
+ */
+export function createRetriggerFilter(windowMs = RETRIGGER_WINDOW_MS) {
+  const last = new Map<string, number>();
+  return (key: string, timeMs: number): boolean => {
+    const previous = last.get(key);
+    if (previous !== undefined && timeMs - previous < windowMs) return false;
+    last.set(key, timeMs);
+    return true;
+  };
+}

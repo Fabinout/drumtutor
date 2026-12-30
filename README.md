@@ -52,3 +52,5 @@ la republie sur une entrée MIDI virtuelle « UM-1 (Laurent) », visible par Chr
 `npm run dev` le compile (outils Xcode en ligne de commande requis) et le lance
 automatiquement ; il attend si l'interface n'est pas branchée.
 Capture de test : `tools/um1-bridge/um1-bridge --dump 10` (avec le pont arrêté).
+Si le module MIDI Roland `RDUSB0009Midi.plugin` est copié dans `/Library/Audio/MIDI Drivers`
+(sans l'extension noyau), macOS ouvre lui-même l'interface sous le nom « UM-1 » et le pont s'efface.

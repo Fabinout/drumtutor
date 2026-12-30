@@ -2,7 +2,7 @@
  * Accès Web MIDI partagé : un seul `requestMIDIAccess`, toutes les entrées
  * écoutées, ré-abonnement automatique sur `statechange`.
  */
-import { createCrosstalkFilter, parseMidiMessage, type MidiEvent } from "@laurent/core";
+import { createCrosstalkFilter, createRetriggerFilter, padForInputNote, parseMidiMessage, type MidiEvent } from "@laurent/core";
 
 type MidiListener = (event: MidiEvent, deviceName: string) => void;
 type DevicesListener = () => void;
@@ -16,6 +16,8 @@ class MidiHub {
   private _error: string | null = null;
   /** Ignore les coups fantômes (diaphonie entre pads) du vrai kit. */
   private readonly crosstalk = createCrosstalkFilter();
+  /** Ignore les doubles déclenchements d'un même pad. */
+  private readonly retrigger = createRetriggerFilter();
   private _ghostCount = 0;
 
   /** Nombre de coups fantômes ignorés depuis le chargement de la page. */
@@ -112,9 +114,14 @@ class MidiHub {
     if (!e.data) return;
     const event = parseMidiMessage(e.data, e.timeStamp);
     if (!event) return;
-    if (event.type === "noteon" && !this.crosstalk(event.time, event.velocity)) {
-      this._ghostCount++;
-      return;
+    if (event.type === "noteon") {
+      const hit = padForInputNote(event.note);
+      // La pédale de charleston peut sonner en même temps qu'un coup de baguette sur la charleston.
+      const key = hit ? (hit.articulation === "pedal" ? "hihat-pedal" : hit.pad) : `note-${event.note}`;
+      if (!this.retrigger(key, event.time) || !this.crosstalk(event.time, event.velocity)) {
+        this._ghostCount++;
+        return;
+      }
     }
     for (const listener of [...this.listeners]) listener(event, deviceName);
   }

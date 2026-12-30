@@ -54,7 +54,8 @@ export const TD4_PADS: readonly PadDef[] = [
   // Le TD-4 de l'utilisateur envoie 41 (entrée Tom 3, pad une zone) : mesuré le 30/12/2026.
   { id: "tom3", label: "Tom basse", defaultLimb: "RH", notes: { hit: 43, rim: 58 }, aliases: [41] },
   { id: "crash", label: "Crash", defaultLimb: "RH", notes: { hit: 49, edge: 55 } },
-  { id: "ride", label: "Ride", defaultLimb: "RH", notes: { hit: 51, edge: 59, bell: 53 } },
+  // Ride du TD-4 de l'utilisateur branchée sur l'entrée Crash 2 : 57 (52 sur le bord) ; mesuré le 30/12/2026.
+  { id: "ride", label: "Ride", defaultLimb: "RH", notes: { hit: 51, edge: 59, bell: 53 }, aliases: [57, 52] },
 ];
 
 /** Contrôleur MIDI de la position de la pédale de charleston (0 = ouverte, 127 = fermée). */
