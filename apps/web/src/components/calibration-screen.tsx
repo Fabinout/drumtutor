@@ -183,7 +183,6 @@ export function CalibrationScreen({ embedded = false }: CalibrationScreenProps) 
       metro = new Metronome(ctx);
       metroRef.current = metro;
     }
-    metro.volume = 0.8;
 
     cleanupListeners();
 
@@ -233,7 +232,7 @@ export function CalibrationScreen({ embedded = false }: CalibrationScreenProps) 
       if (finishTimerRef.current !== null) window.clearTimeout(finishTimerRef.current);
       unsubClickRef.current?.();
       unsubMidiRef.current?.();
-      metroRef.current?.stop();
+      metroRef.current?.dispose();
       const ctx = ctxRef.current;
       if (ctx) void ctx.close().catch(() => {});
     };

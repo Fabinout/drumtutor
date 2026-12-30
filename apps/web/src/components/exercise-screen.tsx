@@ -36,6 +36,7 @@ import {
 import { ApiError, coachNext, getProgress, postTake } from "../api.ts";
 import { useCatalog } from "../exercises/use-catalog.ts";
 import { Metronome } from "../engine/metronome.ts";
+import { MetronomeVolumeSlider } from "./metronome-volume-slider.tsx";
 import { midiHub } from "../engine/midi-hub.ts";
 import { loadCalibration, type SavedCalibration } from "../engine/calibration-store.ts";
 import { useInputMode } from "../engine/input-mode.ts";
@@ -560,7 +561,6 @@ export function ExerciseScreen() {
       metro = new Metronome(ctx);
       metroRef.current = metro;
     }
-    metro.volume = 0.8;
 
     const expected = extractDrumNotes(score, { bpm: takeBpm, loops: reps });
     const barsPerLoop = score.tracks[0]?.staves[0]?.bars.length ?? 1;
@@ -819,6 +819,7 @@ export function ExerciseScreen() {
     return () => {
       cleanupPlayback();
       sessionRef.current = null;
+      metroRef.current?.dispose();
       metroRef.current = null;
       const ctx = ctxRef.current;
       ctxRef.current = null;
@@ -946,6 +947,8 @@ export function ExerciseScreen() {
               </button>
             )}
           </div>
+
+          <MetronomeVolumeSlider />
 
           <label class="flex items-center gap-2 text-sm">
             <span class="text-[var(--color-text-dim)]">Répétitions</span>

@@ -9,6 +9,7 @@ import {
   type Click,
   type MetronomeConfig,
 } from "@laurent/core";
+import { getMetronomeVolume, MAX_METRONOME_VOLUME, subscribeMetronomeVolume } from "./metronome-volume.ts";
 
 /** Anticipation de planification (secondes) : les clics sont créés un peu en avance. */
 const LOOKAHEAD_SEC = 0.12;
@@ -32,23 +33,42 @@ export class Metronome {
   private activeConfig: MetronomeConfig | null = null;
   private startTimeSec = 0;
   private scheduledUntilSec = 0;
-  private _volume = 0.8;
+  private _volume = getMetronomeVolume();
+  private readonly unsubscribeVolume: () => void;
 
   constructor(ctx: AudioContext) {
     this.ctx = ctx;
     this.output = ctx.createGain();
     this.output.gain.value = this._volume;
-    this.output.connect(ctx.destination);
+    // Limiteur : au-delà de 100 %, le clic devient plus fort sans saturer.
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -3;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.001;
+    limiter.release.value = 0.05;
+    this.output.connect(limiter);
+    limiter.connect(ctx.destination);
+    // Suit le réglage partagé (curseur de l'exercice ou des réglages).
+    this.unsubscribeVolume = subscribeMetronomeVolume((volume) => {
+      this.volume = volume;
+    });
+  }
+
+  /** Détache le métronome du réglage de volume partagé (à appeler en fin de vie). */
+  dispose(): void {
+    this.stop();
+    this.unsubscribeVolume();
   }
 
   get volume(): number {
     return this._volume;
   }
 
-  /** Volume de sortie (0..1). */
+  /** Volume de sortie (0..MAX_METRONOME_VOLUME, 1 = 100 %). */
   set volume(value: number) {
     if (!Number.isFinite(value)) return;
-    this._volume = Math.min(1, Math.max(0, value));
+    this._volume = Math.min(MAX_METRONOME_VOLUME, Math.max(0, value));
     this.output.gain.value = this._volume;
   }
 

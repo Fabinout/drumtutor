@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { MetronomeConfig } from "@laurent/core";
 import { Metronome } from "../engine/metronome.ts";
+import { MetronomeVolumeSlider } from "./metronome-volume-slider.tsx";
 
 interface PendingClick {
   perfMs: number;
@@ -41,7 +42,6 @@ export function MetronomePanel({ embedded = false }: MetronomePanelProps) {
   const [countInBars, setCountInBars] = useState(1);
   const [playBars, setPlayBars] = useState(4);
   const [muteBars, setMuteBars] = useState(0);
-  const [volume, setVolume] = useState(0.8);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [visual, setVisual] = useState<VisualState>({ litBeat: null, muted: false, countIn: false });
@@ -117,7 +117,6 @@ export function MetronomePanel({ embedded = false }: MetronomePanelProps) {
         });
       });
     }
-    metro.volume = volume;
 
     const config: MetronomeConfig = {
       bpm: clamp(Math.round(bpm), 40, 240),
@@ -151,17 +150,12 @@ export function MetronomePanel({ embedded = false }: MetronomePanelProps) {
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       unsubClickRef.current?.();
-      metroRef.current?.stop();
+      metroRef.current?.dispose();
       const ctx = ctxRef.current;
       if (ctx) void ctx.close().catch(() => {});
     };
   }, []);
 
-  const onVolume = (v: number) => {
-    const clamped = clamp(v, 0, 1);
-    setVolume(clamped);
-    if (metroRef.current) metroRef.current.volume = clamped;
-  };
 
   return (
     <div class={embedded ? "space-y-6" : "flex-1 overflow-auto p-6 space-y-6"}>
@@ -322,32 +316,7 @@ export function MetronomePanel({ embedded = false }: MetronomePanelProps) {
             </div>
           </div>
 
-          <label class="space-y-1">
-            <span class="block text-sm text-[var(--color-text-dim)]">Volume</span>
-            <div class="flex items-center gap-3">
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.01}
-                value={volume}
-                onInput={(e) => onVolume(Number(e.currentTarget.value))}
-                class="flex-1"
-              />
-              <input
-                type="number"
-                min={0}
-                max={100}
-                step={1}
-                value={Math.round(volume * 100)}
-                onChange={(e) => {
-                  const v = Number(e.currentTarget.value);
-                  if (Number.isFinite(v)) onVolume(clamp(v, 0, 100) / 100);
-                }}
-                class={`${inputClass} w-20`}
-              />
-            </div>
-          </label>
+          <MetronomeVolumeSlider class="flex-1 max-w-xs" />
         </div>
       </section>
     </div>
