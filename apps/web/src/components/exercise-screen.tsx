@@ -253,6 +253,8 @@ const DEFAULT_EXERCISE_ID = "groove-h8-1-3";
 
 export function ExerciseScreen() {
   const params = useHashParams();
+  /** Clic qui se tait une mesure sur quatre (séance : travail du tempo intérieur). */
+  const gapClick = params.get("clic") === "intermittent";
   const idParam = params.get("id");
   const [inputMode, changeInputMode] = useInputMode();
   const keyLabels = useKeyLabels();
@@ -632,8 +634,8 @@ export function ExerciseScreen() {
       beatsPerBar: 4,
       subdivision: 1,
       countInBars: 1,
-      playBars: 1,
-      muteBars: 0,
+      playBars: gapClick ? 3 : 1,
+      muteBars: gapClick ? 1 : 0,
       // Plus de clic après la dernière mesure : sinon on rejoue le « 1 » suivant par réflexe.
       totalBars: barsPerLoop * reps,
     };
@@ -949,6 +951,10 @@ export function ExerciseScreen() {
           </div>
 
           <MetronomeVolumeSlider />
+
+          {gapClick && (
+            <span class="text-sm text-[var(--color-text-dim)]">Clic muet une mesure sur quatre</span>
+          )}
 
           <label class="flex items-center gap-2 text-sm">
             <span class="text-[var(--color-text-dim)]">Répétitions</span>

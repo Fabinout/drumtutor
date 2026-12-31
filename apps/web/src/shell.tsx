@@ -4,6 +4,8 @@ import { CoachScreen } from "./components/coach-screen.tsx";
 import { ExerciseScreen } from "./components/exercise-screen.tsx";
 import { HistoryScreen } from "./components/history-screen.tsx";
 import { LibraryScreen } from "./components/library-screen.tsx";
+import { PracticeBanner } from "./components/practice-banner.tsx";
+import { PracticeScreen } from "./components/practice-screen.tsx";
 import { SettingsScreen } from "./components/settings-screen.tsx";
 import { SongsScreen } from "./components/songs-screen.tsx";
 import { useInputMode, type InputMode } from "./engine/input-mode.ts";
@@ -12,6 +14,7 @@ import { startKeyboardKit } from "./engine/keyboard-kit.ts";
 export { hrefTo, useHashParams } from "./routing.ts";
 
 const ROUTES = [
+  { hash: "#/seance", label: "Séance", view: PracticeScreen },
   { hash: "#/bibliotheque", label: "Bibliothèque", view: LibraryScreen },
   { hash: "#/exercice", label: "Exercice", view: ExerciseScreen },
   { hash: "#/morceaux", label: "Morceaux", view: SongsScreen },
@@ -20,7 +23,7 @@ const ROUTES = [
   { hash: "#/reglages", label: "Réglages", view: SettingsScreen },
 ] as const;
 
-const DEFAULT_HASH = "#/bibliotheque";
+const DEFAULT_HASH = "#/seance";
 
 /** Anciens hash remplacés par leur nouvel emplacement. */
 const REDIRECTS: Record<string, string> = {
@@ -107,6 +110,7 @@ export function Shell() {
           ))}
         </div>
       </nav>
+      <PracticeBanner />
       <View />
     </>
   );
