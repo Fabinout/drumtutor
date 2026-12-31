@@ -89,3 +89,46 @@ export function findOffPad(stats: TakeStats, minHits = 4): OffPad | null {
   }
   return best;
 }
+
+export interface MissedScoreNote {
+  /** Id de la note dans la partition (sans suffixe `@loop`). */
+  id: string;
+  pad: PadId;
+  bar: number;
+  beat: number;
+  sixteenth: number;
+  /** Nombre de répétitions où la note a été ratée. */
+  misses: number;
+  /** Nombre de répétitions jouées pour cette note. */
+  total: number;
+}
+
+/**
+ * Notes de la partition ratées au moins une fois, dans l'ordre de la partition
+ * (mesure, temps, double croche), avec le nombre de ratés sur le nombre de
+ * répétitions. Sert au bilan écrit, lisible sans code couleur.
+ */
+export function missedScoreNotes(result: MatchResult): MissedScoreNote[] {
+  const byId = new Map<string, MissedScoreNote>();
+  for (const r of result.notes) {
+    const id = r.note.id.split("@")[0];
+    let entry = byId.get(id);
+    if (!entry) {
+      entry = {
+        id,
+        pad: r.note.pad,
+        bar: r.note.bar,
+        beat: r.note.beat,
+        sixteenth: r.note.sixteenth,
+        misses: 0,
+        total: 0,
+      };
+      byId.set(id, entry);
+    }
+    entry.total++;
+    if (r.status === "miss") entry.misses++;
+  }
+  return [...byId.values()]
+    .filter((e) => e.misses > 0)
+    .sort((a, b) => a.bar - b.bar || a.beat - b.beat || a.sixteenth - b.sixteenth);
+}

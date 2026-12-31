@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ExpectedNote } from "./exercise-notes.ts";
 import type { MatchResult, NoteStatus, PadStats, TakeStats } from "./scoring.ts";
-import { describeTiming, findOffPad, worstStatusByScoreNote } from "./take-summary.ts";
+import { describeTiming, findOffPad, missedScoreNotes, worstStatusByScoreNote } from "./take-summary.ts";
 
 function scoreNote(id: string): ExpectedNote {
   return {
@@ -125,5 +125,37 @@ describe("findOffPad", () => {
     expect(findOffPad(statsWith({ perPad: { kick: pad(8, 2), crash: pad(1, 40) } }))).toBeNull();
     expect(findOffPad(statsWith({ perPad: { snare: pad(8, 30) } }))).toBeNull();
     expect(findOffPad(statsWith({ perPad: { kick: pad(8, 2), snare: pad(8, null) } }))).toBeNull();
+  });
+});
+
+describe("missedScoreNotes", () => {
+  it("regroupe les ratés par note de la partition et les trie dans l'ordre de lecture", () => {
+    const note = (id: string, bar: number, beat: number, loop: number): ExpectedNote => ({
+      ...scoreNote(`${id}@${loop}`),
+      bar,
+      beat,
+      loop,
+    });
+    const result: MatchResult = {
+      notes: [
+        { note: note("1:0:0", 1, 0, 0), status: "miss" },
+        { note: note("0:2:0", 0, 2, 0), status: "good" },
+        { note: note("1:0:0", 1, 0, 1), status: "perfect" },
+        { note: note("0:2:0", 0, 2, 1), status: "miss" },
+        { note: note("1:0:0", 1, 0, 2), status: "miss" },
+        { note: note("0:0:0", 0, 0, 0), status: "ok" },
+      ],
+      extras: [],
+      outside: [],
+    };
+    const missed = missedScoreNotes(result);
+    expect(missed.map((m) => [m.id, m.misses, m.total])).toEqual([
+      ["0:2:0", 1, 2],
+      ["1:0:0", 2, 3],
+    ]);
+  });
+
+  it("renvoie une liste vide sans raté", () => {
+    expect(missedScoreNotes(resultWith([["0:0:0", "perfect"]]))).toEqual([]);
   });
 });

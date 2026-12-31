@@ -15,6 +15,7 @@ import {
   extractDrumNotes,
   feedbackModeFor,
   matchHits,
+  missedScoreNotes,
   padForInputNote,
   parseSticking,
   worstStatusByScoreNote,
@@ -102,13 +103,22 @@ const EXTRA_WINDOW_MS = 150;
 /** Étendue de la jauge en direct, en ms de part et d'autre de 0. */
 const GAUGE_LIMIT_MS = 70;
 
-/** Couleurs des têtes de note selon le statut (identiques aux variables CSS). */
+/**
+ * Couleurs des têtes de note selon le statut, palette lisible par les
+ * daltoniens sur fond blanc (Okabe-Ito : bleu foncé / orangé / vermillon).
+ * La couleur n'est jamais la seule information : une note ratée change aussi
+ * de forme (tête cerclée d'une croix) et porte « ✗ » au-dessus de la portée.
+ */
 const STATUS_COLORS: Record<NoteStatus, [number, number, number]> = {
-  perfect: [0x22, 0xc5, 0x5e],
-  good: [0xea, 0xb3, 0x08],
-  ok: [0xf9, 0x73, 0x16],
-  miss: [0xef, 0x44, 0x44],
+  perfect: [0x00, 0x72, 0xb2],
+  good: [0x00, 0x72, 0xb2],
+  ok: [0xe6, 0x9f, 0x00],
+  miss: [0xd5, 0x5e, 0x00],
 };
+/** Texte posé au-dessus d'un temps qui contient au moins une note ratée. */
+const MISS_MARK = "✗";
+/** Nombre maximal de notes ratées détaillées dans le bilan écrit. */
+const MAX_MISSED_LISTED = 6;
 
 const SIXTEENTH_LABELS = ["1", "e", "&", "a"];
 
@@ -236,6 +246,43 @@ function articulationSentence(result: MatchResult): string | null {
   return `${label} jouée ${played} au lieu de ${expected} (${times}).`;
 }
 
+/** « temps 2 », « temps 2 & »… : position lisible d'une note dans la mesure. */
+function positionLabel(beat: number, sixteenth: number): string {
+  const sub = sixteenth === 0 ? "" : ` ${SIXTEENTH_LABELS[sixteenth] ?? ""}`;
+  return `temps ${beat + 1}${sub}`;
+}
+
+/** Bilan écrit des notes ratées : où, sur quel pad, combien de fois. */
+function MissedNotesList({ result }: { result: MatchResult }) {
+  const missed = missedScoreNotes(result);
+  if (missed.length === 0) return null;
+  const shown = missed.slice(0, MAX_MISSED_LISTED);
+  return (
+    <div class="text-sm">
+      <p class="font-bold">
+        {MISS_MARK} Notes ratées
+      </p>
+      <ul class="list-none pl-0">
+        {shown.map((m) => {
+          const pad = TD4_PADS.find((p) => p.id === m.pad)?.label ?? m.pad;
+          return (
+            <li key={m.id} class="tabular-nums">
+              Mesure {m.bar + 1}, {positionLabel(m.beat, m.sixteenth)} : {pad}
+              {m.total > 1 ? ` (${m.misses} fois sur ${m.total})` : ""}
+            </li>
+          );
+        })}
+      </ul>
+      {missed.length > shown.length && (
+        <p class="text-[var(--color-text-dim)]">
+          et {missed.length - shown.length} autre{missed.length - shown.length > 1 ? "s" : ""}{" "}
+          (voir les ⊗ sur la partition)
+        </p>
+      )}
+    </div>
+  );
+}
+
 function biasLabel(bias: "pousse" | "traîne" | "centré"): string {
   if (bias === "pousse") return "tu pousses";
   if (bias === "traîne") return "tu traînes";
@@ -303,6 +350,8 @@ export function ExerciseScreen() {
   const loopTimerRef = useRef<number | null>(null);
   const sessionRef = useRef<Session | null>(null);
   const coloredNotesRef = useRef<alphaTab.model.Note[]>([]);
+  /** Temps marqués « ✗ » et leur texte d'origine, à restaurer. */
+  const markedBeatsRef = useRef<{ beat: alphaTab.model.Beat; text: string | null }[]>([]);
   const takeTokenRef = useRef(0);
   const coachTokenRef = useRef(0);
 
@@ -321,9 +370,12 @@ export function ExerciseScreen() {
   /** Retire la coloration des notes ; re-dessine si demandé et nécessaire. */
   const clearNoteColors = (rerender: boolean) => {
     const notes = coloredNotesRef.current;
+    const marked = markedBeatsRef.current;
     coloredNotesRef.current = [];
-    if (notes.length === 0) return;
+    markedBeatsRef.current = [];
+    if (notes.length === 0 && marked.length === 0) return;
     for (const note of notes) note.style = undefined;
+    for (const { beat, text } of marked) beat.text = text;
     if (rerender) apiRef.current?.render();
   };
 
@@ -355,24 +407,34 @@ export function ExerciseScreen() {
 
     const worst = worstStatusByScoreNote(matchResult);
     const colored: alphaTab.model.Note[] = [];
+    const marked: { beat: alphaTab.model.Beat; text: string | null }[] = [];
     for (const [id, status] of worst) {
       const parts = id.split(":");
       if (parts.length !== 3) continue;
       const barIndex = Number(parts[0]);
       const beatIndex = Number(parts[1]);
       const noteIndex = Number(parts[2]);
-      const note = staff.bars[barIndex]?.voices[0]?.beats[beatIndex]?.notes[noteIndex];
-      if (!note) continue;
+      const beat = staff.bars[barIndex]?.voices[0]?.beats[beatIndex];
+      const note = beat?.notes[noteIndex];
+      if (!beat || !note) continue;
       const [r, g, b] = STATUS_COLORS[status];
       const style = new alphaTab.model.NoteStyle();
       style.colors.set(
         alphaTab.model.NoteSubElement.StandardNotationNoteHead,
         new alphaTab.model.Color(r, g, b, 255),
       );
+      if (status === "miss") {
+        style.noteHead = alphaTab.model.MusicFontSymbol.NoteheadCircleX;
+        if (!marked.some((m) => m.beat === beat)) {
+          marked.push({ beat, text: beat.text });
+          beat.text = MISS_MARK;
+        }
+      }
       note.style = style;
       colored.push(note);
     }
     coloredNotesRef.current = colored;
+    markedBeatsRef.current = marked;
     if (colored.length > 0) api.render();
   };
 
@@ -1043,6 +1105,13 @@ export function ExerciseScreen() {
             style={{ display: "none", background: "var(--color-accent)", opacity: 0.7 }}
           />
         </div>
+        {phase === "done" && result && !noHits && (
+          <p class="px-4 pb-2 text-sm">
+            <span class="font-bold">{MISS_MARK}</span> au-dessus et tête cerclée d'une croix
+            (⊗) = note ratée au moins une fois. Tête pleine = note jouée (bleu foncé si dans
+            le temps, orangé si limite).
+          </p>
+        )}
       </section>
 
       {/* Zone des résultats : hauteur minimale réservée pour éviter tout décalage. */}
@@ -1226,6 +1295,7 @@ export function ExerciseScreen() {
                     <span class="block text-[var(--color-orange)]">{articulationSentence(result)}</span>
                   )}
                 </p>
+                <MissedNotesList result={result} />
               </div>
 
               <details class="text-sm">
@@ -1238,23 +1308,17 @@ export function ExerciseScreen() {
                       </span>
                     )}
                     {stats.perfect > 0 && (
-                      <span style={{ color: "#22c55e" }} class="tabular-nums">
-                        {stats.perfect} parfaites
-                      </span>
+                      <span class="tabular-nums">{stats.perfect} parfaites</span>
                     )}
                     {stats.good > 0 && (
-                      <span style={{ color: "#eab308" }} class="tabular-nums">
-                        {stats.good} bonnes
-                      </span>
+                      <span class="tabular-nums">{stats.good} bonnes</span>
                     )}
                     {stats.ok > 0 && (
-                      <span style={{ color: "#f97316" }} class="tabular-nums">
-                        {stats.ok} limites
-                      </span>
+                      <span class="tabular-nums">{stats.ok} limites</span>
                     )}
                     {stats.miss > 0 && (
-                      <span style={{ color: "#ef4444" }} class="tabular-nums">
-                        {stats.miss} ratées
+                      <span class="tabular-nums font-bold">
+                        {MISS_MARK} {stats.miss} ratées
                         {stats.offWindow > 0 && (
                           <span class="text-[var(--color-text-dim)]">
                             {" "}dont {stats.offWindow} jouée{stats.offWindow > 1 ? "s" : ""} hors tolérance
