@@ -300,6 +300,8 @@ const DEFAULT_EXERCISE_ID = "groove-h8-1-3";
 
 export function ExerciseScreen() {
   const params = useHashParams();
+  const bpmParamRaw = Number(params.get("bpm"));
+  const bpmParam = Number.isFinite(bpmParamRaw) && bpmParamRaw >= 20 && bpmParamRaw <= 300 ? Math.round(bpmParamRaw) : null;
   /** Clic qui se tait une mesure sur quatre (séance : travail du tempo intérieur). */
   const gapClick = params.get("clic") === "intermittent";
   const idParam = params.get("id");
@@ -821,18 +823,19 @@ export function ExerciseScreen() {
       .then((p) => {
         if (cancelled) return;
         setProgress(p);
-        setBpm(p.currentBpm);
+        // Tempo imposé par la séance (programme prévu), sinon tempo de travail.
+        setBpm(bpmParam ?? p.currentBpm);
       })
       .catch((e: unknown) => {
         if (cancelled) return;
         setProgress(null);
         setServerError(errorMessage(e));
-        setBpm(current.tempo.start);
+        setBpm(bpmParam ?? current.tempo.start);
       });
     return () => {
       cancelled = true;
     };
-  }, [exerciseId]);
+  }, [exerciseId, bpmParam]);
 
   // Un changement d'identifiant dans l'URL (hashchange) sélectionne l'exercice.
   useEffect(() => {

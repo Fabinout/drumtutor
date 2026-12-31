@@ -8,9 +8,11 @@ import {
   PRACTICE_DURATIONS,
   type ExerciseProgress,
   type GrooveVariant,
+  type PlannedPractice,
   type PracticeDuration,
+  type PracticeSession,
 } from "@laurent/core";
-import { ApiError, getProgressAll } from "../api.ts";
+import { ApiError, getPracticePlan, getProgressAll, markPracticePlanUsed } from "../api.ts";
 import { useCatalog } from "../exercises/use-catalog.ts";
 import { resumePracticeBlock, startPracticeRun, usePracticeRun } from "../engine/practice-run.ts";
 import { loadRecentSongs } from "../engine/recent-songs.ts";
@@ -49,8 +51,13 @@ export function PracticeScreen() {
   const [minutes, setMinutes] = useState<PracticeDuration>(loadDuration);
   const [progressById, setProgressById] = useState<Record<string, ExerciseProgress> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [plan, setPlan] = useState<PlannedPractice | null>(null);
+  const [preferAuto, setPreferAuto] = useState(false);
 
   useEffect(() => {
+    getPracticePlan()
+      .then(setPlan)
+      .catch(() => setPlan(null));
     getProgressAll()
       .then(setProgressById)
       .catch((e: unknown) => {
@@ -71,6 +78,20 @@ export function PracticeScreen() {
     [exercises, progressById, minutes],
   );
 
+  // Programme prévu pas encore lancé : proposé par défaut. Le bloc répertoire
+  // sans morceau désigné reprend le dernier morceau ouvert.
+  const planAvailable = plan !== null && plan.usedIso === null;
+  const usePlan = planAvailable && !preferAuto;
+  const planSession = useMemo<PracticeSession | null>(() => {
+    if (!plan) return null;
+    const recent = loadRecentSongs()[0];
+    return {
+      ...plan.session,
+      blocks: plan.session.blocks.map((b) => (b.kind === "song" && !b.song && recent ? { ...b, song: recent } : b)),
+    };
+  }, [plan]);
+  const shown: PracticeSession = run?.session ?? (usePlan && planSession ? planSession : session);
+
   const chooseDuration = (value: PracticeDuration) => {
     setMinutes(value);
     saveDuration(value);
@@ -84,18 +105,46 @@ export function PracticeScreen() {
 
   const start = () => {
     const startBpmById: Record<string, number> = {};
-    for (const block of session.blocks) {
+    for (const block of shown.blocks) {
       if (!block.exerciseId) continue;
       const bpm = progressById?.[block.exerciseId]?.currentBpm ?? byId.get(block.exerciseId)?.tempo.start;
       if (bpm !== undefined) startBpmById[block.exerciseId] = bpm;
     }
-    startPracticeRun(session, startBpmById);
+    if (usePlan) {
+      markPracticePlanUsed()
+        .then((r) => setPlan(r.plan))
+        .catch(() => {
+          // serveur injoignable : le programme restera proposé
+        });
+    }
+    startPracticeRun(shown, startBpmById);
   };
 
   return (
     <div class="flex-1 overflow-auto p-6 space-y-6 max-w-3xl">
       <div class="flex flex-wrap items-center gap-4">
         <h1 class="text-xl font-bold">Séance du jour</h1>
+        {planAvailable && !run && (
+          <div class="flex items-center gap-1 text-sm" role="group" aria-label="Programme">
+            {[
+              { auto: false, label: "Programme prévu" },
+              { auto: true, label: "Automatique" },
+            ].map((o) => (
+              <button
+                key={o.label}
+                type="button"
+                aria-pressed={preferAuto === o.auto}
+                onClick={() => setPreferAuto(o.auto)}
+                class={`rounded px-3 py-1 ${
+                  preferAuto === o.auto ? "bg-[var(--color-border)] text-white" : "text-[var(--color-text-dim)] hover:text-white"
+                }`}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {!usePlan && !run?.session.blocks.some((b) => b.tip !== undefined) && (
         <div class="flex items-center gap-1 text-sm" role="group" aria-label="Durée">
           {PRACTICE_DURATIONS.map((value) => (
             <button
@@ -112,7 +161,23 @@ export function PracticeScreen() {
             </button>
           ))}
         </div>
+        )}
       </div>
+
+      {usePlan && plan && !run && (
+        <section class="space-y-1">
+          <h2 class="text-lg font-bold">
+            {plan.title} <span class="text-sm font-normal text-[var(--color-text-dim)]">· {plan.session.minutes} min</span>
+          </h2>
+          {plan.notes.length > 0 && (
+            <ul class="list-disc pl-5 space-y-1 text-sm text-[var(--color-text-dim)]">
+              {plan.notes.map((n) => (
+                <li key={n}>{n}</li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       {reportLoading && <p class="text-sm text-[var(--color-text-dim)]">Préparation du rapport…</p>}
       {reportError && <p class="text-sm text-[var(--color-red)]">{reportError}</p>}
@@ -125,7 +190,7 @@ export function PracticeScreen() {
           <h2 class="text-lg font-bold pt-2">Prochaine séance</h2>
         </>
       )}
-      {!report && lastReport && !run && (
+      {!report && lastReport && !run && !usePlan && (
         <section class="rounded-lg bg-[var(--color-surface)] p-4 space-y-2">
           <h2 class="font-bold">
             D'après ta dernière séance{" "}
@@ -143,14 +208,14 @@ export function PracticeScreen() {
       {error && <p class="text-sm text-[var(--color-red)]">{error}</p>}
 
       <ol class="space-y-3">
-        {session.blocks.map((block, index) => {
+        {shown.blocks.map((block, index) => {
           const exercise = block.exerciseId ? byId.get(block.exerciseId) : undefined;
           const progress = block.exerciseId ? progressById?.[block.exerciseId] : undefined;
           const active = run !== null && run.blockIndex === index;
           const done = run !== null && run.blockIndex > index;
           return (
             <li
-              key={block.kind}
+              key={`${index}-${block.kind}`}
               class={`rounded-lg p-4 space-y-1 bg-[var(--color-surface)] ${active ? "ring-1 ring-[var(--color-accent)]" : ""} ${
                 done ? "opacity-50" : ""
               }`}
@@ -167,12 +232,15 @@ export function PracticeScreen() {
                   ? block.song
                     ? `${block.song.title} (${block.song.artist})`
                     : "Morceau à choisir dans l'onglet Morceaux"
-                  : (exercise?.title ?? "Aucun exercice disponible")}
-                {progress && block.kind !== "song" && (
-                  <span class="text-sm text-[var(--color-text-dim)] tabular-nums"> · {progress.currentBpm} BPM</span>
+                  : block.kind === "calibration"
+                    ? "Réglages › Calibration"
+                    : (exercise?.title ?? "Aucun exercice disponible")}
+                {(block.bpm ?? progress?.currentBpm) !== undefined && block.kind !== "song" && block.kind !== "calibration" && (
+                  <span class="text-sm text-[var(--color-text-dim)] tabular-nums"> · {block.bpm ?? progress?.currentBpm} BPM</span>
                 )}
               </p>
               <p class="pl-[4.25rem] text-sm text-[var(--color-text-dim)]">{block.goal}</p>
+              {block.tip && <p class="pl-[4.25rem] text-sm">Astuce : {block.tip}</p>}
             </li>
           );
         })}

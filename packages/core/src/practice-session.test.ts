@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildCatalog } from "./templates.ts";
-import { buildPracticeSession, dayNumber, pickExercise } from "./practice-session.ts";
+import { buildPracticeSession, dayNumber, parsePlannedPractice, pickExercise } from "./practice-session.ts";
 import type { ExerciseProgress } from "./progression.ts";
 
 const catalog = buildCatalog();
@@ -73,5 +73,40 @@ describe("pickExercise", () => {
 describe("dayNumber", () => {
   it("avance d'un par jour", () => {
     expect(dayNumber(new Date(2026, 11, 31, 23, 0)) - dayNumber(new Date(2026, 11, 30, 1, 0))).toBe(1);
+  });
+});
+
+describe("parsePlannedPractice", () => {
+  const known = new Set(catalog.map((ex) => ex.id));
+  const valid = {
+    title: "Placement lent",
+    notes: ["Frappe franchement"],
+    session: {
+      blocks: [
+        { kind: "calibration", label: "Calibration", minutes: 1, goal: "Mesurer la latence" },
+        { kind: "warmup", label: "Noires", minutes: 2, goal: "Zéro avance", exerciseId: "time-noires-hk", bpm: 60, tip: "Compte à voix haute" },
+        { kind: "song", label: "Répertoire", minutes: 5, goal: "Un morceau" },
+      ],
+    },
+  };
+
+  it("accepte un programme valide et calcule sa durée", () => {
+    const r = parsePlannedPractice(valid, known);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.session.minutes).toBe(8);
+    expect(r.value.session.blocks[1]).toMatchObject({ bpm: 60, tip: "Compte à voix haute" });
+    expect(r.value.usedIso).toBeNull();
+  });
+
+  it("refuse un exercice inconnu ou un tempo absurde", () => {
+    const bad = structuredClone(valid);
+    bad.session.blocks[1].exerciseId = "inconnu";
+    bad.session.blocks[1].bpm = 900;
+    const r = parsePlannedPractice(bad, known);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.errors.join(" ")).toContain("exerciseId inconnu");
+    expect(r.errors.join(" ")).toContain("bpm");
   });
 });

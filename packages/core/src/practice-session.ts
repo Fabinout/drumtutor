@@ -8,7 +8,7 @@
 import type { Exercise, ExerciseCategory } from "./exercise.ts";
 import type { ExerciseProgress } from "./progression.ts";
 
-export type PracticeBlockKind = "warmup" | "groove" | "fill" | "song";
+export type PracticeBlockKind = "calibration" | "warmup" | "groove" | "fill" | "song";
 
 /** Façon de travailler le groove ce jour-là. */
 export type GrooveVariant = "regulier" | "clic-intermittent" | "dynamique";
@@ -30,6 +30,10 @@ export interface PracticeBlock {
   variant?: GrooveVariant;
   /** Morceau à travailler (bloc répertoire), absent si aucun morceau récent. */
   song?: PracticeSong;
+  /** Tempo imposé (programme prévu) ; sinon tempo de travail de la progression. */
+  bpm?: number;
+  /** Astuce concrète pour réussir le bloc (programme prévu). */
+  tip?: string;
 }
 
 export interface PracticeSession {
@@ -152,4 +156,82 @@ export function buildPracticeSession(input: PracticeSessionInput): PracticeSessi
   });
 
   return { minutes, blocks };
+}
+
+/** Programme de séance préparé à l'avance (par le prof, le coach ou à la main). */
+export interface PlannedPractice {
+  title: string;
+  /** Remarques générales à garder en tête pendant la séance. */
+  notes: string[];
+  session: PracticeSession;
+  createdIso: string;
+  /** Date de démarrage : un programme déjà lancé n'est plus proposé. */
+  usedIso: string | null;
+}
+
+const BLOCK_KINDS: readonly PracticeBlockKind[] = ["calibration", "warmup", "groove", "fill", "song"];
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/**
+ * Vérifie un programme prévu reçu en JSON. Les exercices inconnus sont
+ * refusés (liste `knownExerciseIds`).
+ */
+export function parsePlannedPractice(
+  json: unknown,
+  knownExerciseIds: ReadonlySet<string>,
+): { ok: true; value: PlannedPractice } | { ok: false; errors: string[] } {
+  const errors: string[] = [];
+  if (!isRecord(json)) return { ok: false, errors: ["programme : objet attendu"] };
+  const title = typeof json.title === "string" && json.title.trim() !== "" ? json.title.trim() : null;
+  if (!title) errors.push("title : texte attendu");
+  const notes = Array.isArray(json.notes) ? json.notes.filter((n): n is string => typeof n === "string") : [];
+  const rawBlocks = isRecord(json.session) && Array.isArray(json.session.blocks) ? json.session.blocks : null;
+  if (!rawBlocks || rawBlocks.length === 0) errors.push("session.blocks : liste non vide attendue");
+  const blocks: PracticeBlock[] = [];
+  (rawBlocks ?? []).forEach((raw: unknown, i: number) => {
+    const where = `session.blocks[${i}]`;
+    if (!isRecord(raw)) {
+      errors.push(`${where} : objet attendu`);
+      return;
+    }
+    const kind = raw.kind as PracticeBlockKind;
+    if (!BLOCK_KINDS.includes(kind)) errors.push(`${where}.kind inconnu`);
+    if (typeof raw.label !== "string" || raw.label === "") errors.push(`${where}.label : texte attendu`);
+    if (typeof raw.goal !== "string") errors.push(`${where}.goal : texte attendu`);
+    if (typeof raw.minutes !== "number" || raw.minutes <= 0 || raw.minutes > 60) errors.push(`${where}.minutes : 1 à 60`);
+    if (raw.exerciseId !== undefined && (typeof raw.exerciseId !== "string" || !knownExerciseIds.has(raw.exerciseId))) {
+      errors.push(`${where}.exerciseId inconnu : ${String(raw.exerciseId)}`);
+    }
+    if ((kind === "warmup" || kind === "groove" || kind === "fill") && raw.exerciseId === undefined) {
+      errors.push(`${where} : exerciseId requis`);
+    }
+    if (raw.bpm !== undefined && (typeof raw.bpm !== "number" || raw.bpm < 20 || raw.bpm > 300)) {
+      errors.push(`${where}.bpm : 20 à 300`);
+    }
+    if (raw.variant !== undefined && !VARIANTS.includes(raw.variant as GrooveVariant)) errors.push(`${where}.variant inconnu`);
+    blocks.push({
+      kind,
+      label: String(raw.label),
+      minutes: Number(raw.minutes),
+      goal: String(raw.goal ?? ""),
+      ...(typeof raw.exerciseId === "string" ? { exerciseId: raw.exerciseId } : {}),
+      ...(typeof raw.bpm === "number" ? { bpm: Math.round(raw.bpm) } : {}),
+      ...(typeof raw.tip === "string" && raw.tip !== "" ? { tip: raw.tip } : {}),
+      ...(raw.variant !== undefined ? { variant: raw.variant as GrooveVariant } : {}),
+    });
+  });
+  if (errors.length > 0) return { ok: false, errors };
+  return {
+    ok: true,
+    value: {
+      title: title!,
+      notes,
+      session: { minutes: blocks.reduce((sum, b) => sum + b.minutes, 0), blocks },
+      createdIso: typeof json.createdIso === "string" ? json.createdIso : new Date().toISOString(),
+      usedIso: typeof json.usedIso === "string" ? json.usedIso : null,
+    },
+  };
 }

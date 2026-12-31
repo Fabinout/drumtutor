@@ -92,6 +92,32 @@ async function postTake(
 }
 
 describe("serveur local", () => {
+  it("enregistre un programme prévu, le refuse s'il est invalide et le marque lancé", async () => {
+    const empty = await app.inject({ method: "GET", url: "/api/practice/plan" });
+    expect(empty.json()).toEqual({ plan: null });
+
+    const bad = await app.inject({
+      method: "PUT",
+      url: "/api/practice/plan",
+      payload: { title: "x", session: { blocks: [{ kind: "warmup", label: "A", minutes: 2, goal: "", exerciseId: "nope" }] } },
+    });
+    expect(bad.statusCode).toBe(400);
+
+    const put = await app.inject({
+      method: "PUT",
+      url: "/api/practice/plan",
+      payload: {
+        title: "Placement lent",
+        session: { blocks: [{ kind: "warmup", label: "Noires", minutes: 2, goal: "", exerciseId: "time-noires-hk", bpm: 60 }] },
+      },
+    });
+    expect(put.statusCode).toBe(200);
+    const used = await app.inject({ method: "POST", url: "/api/practice/plan/used" });
+    expect(used.json().plan.usedIso).toEqual(expect.any(String));
+    const after = await app.inject({ method: "GET", url: "/api/practice/plan" });
+    expect(after.json().plan.title).toBe("Placement lent");
+  });
+
   it("répond au health check", async () => {
     const res = await app.inject({ method: "GET", url: "/api/health" });
     expect(res.statusCode).toBe(200);

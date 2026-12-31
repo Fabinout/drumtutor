@@ -69,7 +69,10 @@ export function PracticeBanner() {
           ({run.blockIndex + 1}/{run.session.blocks.length})
         </span>
       </span>
-      <span class="text-[var(--color-text-dim)] flex-1 min-w-64">{block.goal}</span>
+      <span class="text-[var(--color-text-dim)] flex-1 min-w-64">
+        {block.goal}
+        {block.tip && <span class="block text-[var(--color-text)]">Astuce : {block.tip}</span>}
+      </span>
       <span class={`tabular-nums font-bold ${over ? "text-[var(--color-accent)]" : ""}`}>
         {over ? "Temps écoulé" : formatRemaining(remainingMs)}
       </span>

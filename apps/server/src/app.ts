@@ -11,6 +11,7 @@ import {
   buildCatalog,
   estimateCostUsd,
   initialProgress,
+  parsePlannedPractice,
   replayHistory,
 } from "@laurent/core";
 import type {
@@ -18,6 +19,7 @@ import type {
   Exercise,
   ExerciseProgress,
   GeneratedExercise,
+  PlannedPractice,
   PlayedHit,
   TakeRecord,
   TakeStats,
@@ -422,6 +424,28 @@ export function buildApp(opts: BuildAppOptions): FastifyInstance {
   );
 
   app.get("/api/exercises", async () => ({ exercises }));
+
+  // Programme de séance préparé à l'avance (un seul à la fois).
+  const PRACTICE_PLAN_KEY = "practice-plan";
+  app.get("/api/practice/plan", async () => ({
+    plan: settings.get<PlannedPractice>(PRACTICE_PLAN_KEY),
+  }));
+
+  app.put<{ Body: unknown }>("/api/practice/plan", async (request, reply) => {
+    const parsed = parsePlannedPractice(request.body, new Set(catalogById.keys()));
+    if (!parsed.ok) return reply.code(400).send({ error: parsed.errors.join(" ; ") });
+    settings.set(PRACTICE_PLAN_KEY, parsed.value);
+    return { plan: parsed.value };
+  });
+
+  /** Marque le programme comme lancé : il n'est plus proposé ensuite. */
+  app.post("/api/practice/plan/used", async (_request, reply) => {
+    const plan = settings.get<PlannedPractice>(PRACTICE_PLAN_KEY);
+    if (!plan) return reply.code(404).send({ error: "aucun programme prévu" });
+    const used = { ...plan, usedIso: plan.usedIso ?? new Date().toISOString() };
+    settings.set(PRACTICE_PLAN_KEY, used);
+    return { plan: used };
+  });
 
   app.get("/api/progress", async () => {
     const takesByExercise = new Map<string, TakeRecord[]>();

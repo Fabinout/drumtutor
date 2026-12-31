@@ -410,6 +410,18 @@ export function buildCatalog(): Exercise[] {
   // --- Grooves ---
   exercises.push(
     {
+      id: "time-noires-hk",
+      title: "Noires : charleston et grosse caisse",
+      category: "rudiment",
+      level: 1,
+      focus:
+        "Charleston et grosse caisse ensemble sur chaque clic, rien d'autre. Compte les doubles croches à voix haute (1-e-et-a) pour remplir le vide et ne pas anticiper.",
+      body: "(K H).4 (K H).4 (K H).4 (K H).4 | (K H).4 (K H).4 (K H).4 (K H).4 |",
+      tempo: { start: 60, target: 120, stepUp: 5, stepDown: 5 },
+      pass: passOf(PASS_STANDARD),
+      tags: ["placement", "tempo-lent", "charleston"],
+    },
+    {
       id: "groove-h8-1-3",
       title: "Groove rock : grosse caisse sur 1 et 3",
       category: "groove",

@@ -96,8 +96,10 @@ export function getPracticeRun(): PracticeRun | null {
 /** Adresse de l'écran où se joue un bloc. */
 export function hrefForBlock(block: PracticeBlock): string {
   if (block.kind === "song") return block.song ? hrefTo("#/morceaux", { path: block.song.path }) : "#/morceaux";
+  if (block.kind === "calibration") return hrefTo("#/reglages", { onglet: "calibration" });
   if (!block.exerciseId) return "#/bibliotheque";
   const params: Record<string, string> = { id: block.exerciseId };
+  if (block.bpm !== undefined) params.bpm = String(block.bpm);
   if (block.variant === "clic-intermittent") params.clic = "intermittent";
   return hrefTo("#/exercice", params);
 }

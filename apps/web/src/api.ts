@@ -8,6 +8,7 @@ import type {
   Exercise,
   ExerciseProgress,
   NextStep,
+  PlannedPractice,
   PlayedHit,
   SessionPlan,
   TakeRecord,
@@ -153,6 +154,17 @@ export async function getTakeStats(id: number): Promise<TakeStats> {
 export async function getExercises(): Promise<Exercise[]> {
   const data = await request<{ exercises: Exercise[] }>("/api/exercises");
   return data.exercises;
+}
+
+/** Programme de séance prévu (null s'il n'y en a pas). */
+export async function getPracticePlan(): Promise<PlannedPractice | null> {
+  const data = await request<{ plan: PlannedPractice | null }>("/api/practice/plan");
+  return data.plan;
+}
+
+/** Marque le programme prévu comme lancé. */
+export function markPracticePlanUsed(): Promise<{ plan: PlannedPractice }> {
+  return postJson<{ plan: PlannedPractice }>("/api/practice/plan/used", {});
 }
 
 function postJson<T>(path: string, body: unknown): Promise<T> {
