@@ -14,7 +14,9 @@ import { ApiError, getProgressAll } from "../api.ts";
 import { useCatalog } from "../exercises/use-catalog.ts";
 import { resumePracticeBlock, startPracticeRun, usePracticeRun } from "../engine/practice-run.ts";
 import { loadRecentSongs } from "../engine/recent-songs.ts";
-import { useHashParams } from "../routing.ts";
+import { loadReports } from "../engine/practice-reports.ts";
+import { hrefTo, useHashParams } from "../routing.ts";
+import { SessionReportView, useSessionReport } from "./practice-report.tsx";
 
 const DURATION_KEY = "laurent:practice-minutes";
 
@@ -74,7 +76,21 @@ export function PracticeScreen() {
     saveDuration(value);
   };
 
-  const finished = params.get("terminee") === "1" && !run;
+  const reportId = params.get("rapport");
+  const { report, loading: reportLoading, error: reportError, update: updateReport } = useSessionReport(reportId, exercises);
+  // Relu à chaque rendu : la liste change quand un rapport vient d'être créé.
+  const reports = loadReports();
+  const lastReport = reports[0];
+
+  const start = () => {
+    const startBpmById: Record<string, number> = {};
+    for (const block of session.blocks) {
+      if (!block.exerciseId) continue;
+      const bpm = progressById?.[block.exerciseId]?.currentBpm ?? byId.get(block.exerciseId)?.tempo.start;
+      if (bpm !== undefined) startBpmById[block.exerciseId] = bpm;
+    }
+    startPracticeRun(session, startBpmById);
+  };
 
   return (
     <div class="flex-1 overflow-auto p-6 space-y-6 max-w-3xl">
@@ -98,10 +114,31 @@ export function PracticeScreen() {
         </div>
       </div>
 
-      {finished && (
-        <p class="rounded bg-[var(--color-surface)] p-3">
-          Séance terminée. Si un passage sonne bien, enregistre 30 secondes et envoie-les au groupe.
-        </p>
+      {reportLoading && <p class="text-sm text-[var(--color-text-dim)]">Préparation du rapport…</p>}
+      {reportError && <p class="text-sm text-[var(--color-red)]">{reportError}</p>}
+      {report && !run && (
+        <>
+          <SessionReportView report={report} onUpdate={updateReport} />
+          <p class="text-sm text-[var(--color-text-dim)]">
+            Si un passage sonne bien, enregistre 30 secondes et envoie-les au groupe.
+          </p>
+          <h2 class="text-lg font-bold pt-2">Prochaine séance</h2>
+        </>
+      )}
+      {!report && lastReport && !run && (
+        <section class="rounded-lg bg-[var(--color-surface)] p-4 space-y-2">
+          <h2 class="font-bold">
+            D'après ta dernière séance{" "}
+            <a href={hrefTo("#/seance", { rapport: lastReport.id })} class="text-sm font-normal text-[var(--color-text-dim)] underline">
+              (voir le rapport)
+            </a>
+          </h2>
+          <ul class="list-disc pl-5 space-y-1 text-sm">
+            {lastReport.nextSession.map((tip) => (
+              <li key={tip}>{tip}</li>
+            ))}
+          </ul>
+        </section>
       )}
       {error && <p class="text-sm text-[var(--color-red)]">{error}</p>}
 
@@ -153,11 +190,29 @@ export function PracticeScreen() {
         <button
           type="button"
           disabled={progressById === null}
-          onClick={() => startPracticeRun(session)}
+          onClick={start}
           class="rounded bg-[var(--color-accent)] px-5 py-2 font-medium text-black disabled:opacity-50"
         >
           Commencer la séance
         </button>
+      )}
+      {reports.length > 0 && (
+        <details class="text-sm">
+          <summary class="cursor-pointer text-[var(--color-text-dim)]">Séances précédentes ({reports.length})</summary>
+          <ul class="pt-2 space-y-1">
+            {reports.map((r) => (
+              <li key={r.id}>
+                <a href={hrefTo("#/seance", { rapport: r.id })} class="underline">
+                  {new Date(r.startedIso).toLocaleString("fr-FR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                </a>{" "}
+                <span class="text-[var(--color-text-dim)] tabular-nums">
+                  · {r.actualMinutes} min · {r.totalTakes} prise{r.totalTakes > 1 ? "s" : ""}
+                  {r.completed ? "" : " · arrêtée"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </div>
   );

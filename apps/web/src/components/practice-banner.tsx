@@ -4,7 +4,7 @@
  * signale la fin du temps du bloc.
  */
 import { useEffect, useRef, useState } from "preact/hooks";
-import { hrefForBlock, nextPracticeBlock, resumePracticeBlock, stopPracticeRun, usePracticeRun } from "../engine/practice-run.ts";
+import { finishPracticeRun, hrefForBlock, nextPracticeBlock, resumePracticeBlock, usePracticeRun } from "../engine/practice-run.ts";
 
 function formatRemaining(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000));
@@ -87,7 +87,7 @@ export function PracticeBanner() {
       >
         {last ? "Terminer la séance" : "Bloc suivant"}
       </button>
-      <button type="button" onClick={stopPracticeRun} class="text-[var(--color-text-dim)] underline whitespace-nowrap">
+      <button type="button" onClick={() => finishPracticeRun(false)} class="text-[var(--color-text-dim)] underline whitespace-nowrap">
         Arrêter
       </button>
     </div>

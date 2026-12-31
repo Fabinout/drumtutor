@@ -15,3 +15,4 @@ export * from "./progression.ts";
 export * from "./coach-protocol.ts";
 export * from "./crosstalk.ts";
 export * from "./practice-session.ts";
+export * from "./session-report.ts";

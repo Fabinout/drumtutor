@@ -4,7 +4,7 @@
  * (exercice, morceaux).
  */
 import { useEffect, useState } from "preact/hooks";
-import type { PracticeBlock, PracticeSession } from "@laurent/core";
+import type { BlockTiming, PracticeBlock, PracticeSession } from "@laurent/core";
 import { hrefTo } from "../routing.ts";
 
 export interface PracticeRun {
@@ -14,6 +14,39 @@ export interface PracticeRun {
   blockStartedAt: number;
   /** Date de début de la séance (ISO), pour ne pas reprendre une séance d'un autre jour. */
   startedIso: string;
+  /** Temps passé sur les blocs déjà quittés. */
+  timings?: BlockTiming[];
+  /** Tempo de travail de chaque exercice au démarrage. */
+  startBpmById?: Record<string, number>;
+}
+
+/** Séance qui vient de se terminer, en attente de son rapport. */
+export interface FinishedRun {
+  session: PracticeSession;
+  timings: BlockTiming[];
+  startedIso: string;
+  endedIso: string;
+  completed: boolean;
+  startBpmById: Record<string, number>;
+}
+
+const FINISHED_KEY = "laurent:practice-finished";
+
+export function loadFinishedRun(): FinishedRun | null {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(FINISHED_KEY) ?? "null") as FinishedRun | null;
+    return parsed && Array.isArray(parsed.timings) && Array.isArray(parsed.session?.blocks) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearFinishedRun(): void {
+  try {
+    localStorage.removeItem(FINISHED_KEY);
+  } catch {
+    // stockage indisponible
+  }
 }
 
 const STORAGE_KEY = "laurent:practice-run";
@@ -74,8 +107,15 @@ function goToBlock(run: PracticeRun): void {
   if (block) location.hash = hrefForBlock(block);
 }
 
-export function startPracticeRun(session: PracticeSession): void {
-  const run: PracticeRun = { session, blockIndex: 0, blockStartedAt: Date.now(), startedIso: new Date().toISOString() };
+export function startPracticeRun(session: PracticeSession, startBpmById: Record<string, number> = {}): void {
+  const run: PracticeRun = {
+    session,
+    blockIndex: 0,
+    blockStartedAt: Date.now(),
+    startedIso: new Date().toISOString(),
+    timings: [],
+    startBpmById,
+  };
   save(run);
   goToBlock(run);
 }
@@ -85,11 +125,10 @@ export function nextPracticeBlock(): void {
   if (!current) return;
   const nextIndex = current.blockIndex + 1;
   if (nextIndex >= current.session.blocks.length) {
-    stopPracticeRun();
-    location.hash = hrefTo("#/seance", { terminee: "1" });
+    finishPracticeRun(true);
     return;
   }
-  const run = { ...current, blockIndex: nextIndex, blockStartedAt: Date.now() };
+  const run = { ...current, timings: closedTimings(current), blockIndex: nextIndex, blockStartedAt: Date.now() };
   save(run);
   goToBlock(run);
 }
@@ -97,6 +136,33 @@ export function nextPracticeBlock(): void {
 /** Retourne sur l'écran du bloc actif. */
 export function resumePracticeBlock(): void {
   if (current) goToBlock(current);
+}
+
+function closedTimings(run: PracticeRun): BlockTiming[] {
+  return [...(run.timings ?? []), { blockIndex: run.blockIndex, startedAt: run.blockStartedAt, endedAt: Date.now() }];
+}
+
+/**
+ * Termine la séance (complète ou arrêtée en cours) : mémorise ce qu'il faut
+ * pour le rapport et ouvre l'écran Séance qui l'affiche.
+ */
+export function finishPracticeRun(completed: boolean): void {
+  if (!current) return;
+  const finished: FinishedRun = {
+    session: current.session,
+    timings: closedTimings(current),
+    startedIso: current.startedIso,
+    endedIso: new Date().toISOString(),
+    completed,
+    startBpmById: current.startBpmById ?? {},
+  };
+  try {
+    localStorage.setItem(FINISHED_KEY, JSON.stringify(finished));
+  } catch {
+    // stockage indisponible : pas de rapport
+  }
+  save(null);
+  location.hash = hrefTo("#/seance", { rapport: finished.startedIso });
 }
 
 export function stopPracticeRun(): void {
